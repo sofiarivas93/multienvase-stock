@@ -1,0 +1,19 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "multienvase-stock",
+	"compatibility_date": "2026-12-21",
+	"main": "./worker/index.ts",
+	"assets": {
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "multienvase-stock-db",
+			"database_id": "d6e66d57-46de-4501-8ad6-1685a153961d"
+		}
+	]
+}
