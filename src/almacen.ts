@@ -1,0 +1,88 @@
+// Datos guardados en el celular (IndexedDB) para trabajar sin conexión:
+// - productos: copia del catálogo, para buscar códigos sin internet.
+// - pendientes: conteos que todavía no llegaron al servidor.
+import type { Producto } from "./api";
+
+export type Pendiente = {
+  uuid: string;
+  sucursal_id: number;
+  producto_codigo: string;
+  producto_nombre: string;
+  unidad: string | null;
+  cantidad: number;
+  creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
+  error?: string; // el servidor lo rechazó: no se reintenta
+};
+
+const NOMBRE = "multienvase-stock";
+const VERSION = 1;
+
+let conexion: Promise<IDBDatabase> | null = null;
+
+function abrir(): Promise<IDBDatabase> {
+  conexion ??= new Promise((ok, mal) => {
+    const r = indexedDB.open(NOMBRE, VERSION);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("productos", { keyPath: "codigo" });
+      r.result.createObjectStore("pendientes", { keyPath: "uuid" });
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => {
+      conexion = null;
+      mal(r.error);
+    };
+  });
+  return conexion;
+}
+
+async function usar<T>(
+  almacen: "productos" | "pendientes",
+  modo: IDBTransactionMode,
+  fn: (s: IDBObjectStore) => IDBRequest<T> | void,
+): Promise<T | undefined> {
+  const db = await abrir();
+  return new Promise((ok, mal) => {
+    const t = db.transaction(almacen, modo);
+    const r = fn(t.objectStore(almacen));
+    t.oncomplete = () => ok(r ? r.result : undefined);
+    t.onerror = () => mal(t.error);
+    t.onabort = () => mal(t.error);
+  });
+}
+
+// Catálogo
+
+export function buscarEnCatalogo(codigo: string): Promise<Producto | undefined> {
+  return usar<Producto>("productos", "readonly", (s) => s.get(codigo));
+}
+
+export async function contarCatalogo(): Promise<number> {
+  return (await usar<number>("productos", "readonly", (s) => s.count())) ?? 0;
+}
+
+export async function guardarEnCatalogo(p: Producto): Promise<void> {
+  await usar("productos", "readwrite", (s) => void s.put(p));
+}
+
+// Reemplaza el catálogo entero en una sola transacción.
+export async function reemplazarCatalogo(productos: Producto[]): Promise<void> {
+  await usar("productos", "readwrite", (s) => {
+    s.clear();
+    for (const p of productos) s.put(p);
+  });
+}
+
+// Pendientes
+
+export async function listarPendientes(): Promise<Pendiente[]> {
+  const todos = (await usar<Pendiente[]>("pendientes", "readonly", (s) => s.getAll())) ?? [];
+  return todos.sort((a, b) => a.creado_en.localeCompare(b.creado_en));
+}
+
+export async function guardarPendiente(p: Pendiente): Promise<void> {
+  await usar("pendientes", "readwrite", (s) => void s.put(p));
+}
+
+export async function borrarPendiente(uuid: string): Promise<void> {
+  await usar("pendientes", "readwrite", (s) => void s.delete(uuid));
+}

@@ -7,11 +7,15 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "importar:productos": "node scripts/importar-productos.ts"
   },
   "dependencies": {
+    "barcode-detector": "^3.2.6",
+    "fflate": "^0.8.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zxing-wasm": "^3.1.9"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.3",

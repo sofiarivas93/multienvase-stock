@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Qué es
+
+App web (PWA) para que los empleados de Multienvase cuenten stock desde el celular: registran conteos de productos por sucursal. Los códigos de producto vienen de Startsoft (el sistema de gestión de la empresa).
+
+- Los textos de la interfaz van en español y se diseñan para la pantalla del celular y el uso con una mano.
+- Tablas, columnas y rutas también se nombran en español; el código nuevo debe seguir ese criterio.
+
+PWA: `public/manifest.webmanifest` y los íconos de `public/` la hacen instalable. Los PNG (`icon-192`, `icon-512`, `icon-maskable-512` y `apple-touch-icon`) se generaron a partir del dibujo de `public/favicon.svg`; si cambia el ícono, hay que regenerarlos. La versión maskable y la de Apple tienen fondo completo y el dibujo achicado al 78% para entrar en la zona segura.
+
+## Comandos
+
+- `npm run dev`: servidor de desarrollo de Vite. El plugin de Cloudflare corre el Worker y una base D1 local en el mismo proceso, así que `/api/*` funciona en desarrollo.
+- `npm run build`: `tsc -b && vite build` (chequeo de tipos y build del cliente y del Worker en `dist/`).
+- `npm run lint`: oxlint (configuración en `.oxlintrc.json`).
+- `npm run preview`: sirve el build de producción en local.
+- Ojo con `npx wrangler dev`: después del primer build usa la configuración redirigida en `dist/` y sirve ese Worker compilado, no `worker/index.ts`. Hay que correr `npm run build` antes, o usar `npm run dev`.
+- Todavía no hay tests.
+- `npm run importar:productos -- <archivo.csv>`: lee el CSV de productos exportado de Startsoft y genera la siguiente migración numerada con los INSERT (es un upsert por `codigo`, así que cada exportación nueva va en una migración nueva). Si no reconoce los encabezados, se indican con `--codigo=<col> --nombre=<col> --unidad=<col> --categoria=<col>`.
+
+Wrangler / D1:
+- `npx wrangler d1 migrations create multienvase-stock-db <nombre>`: crea una migración nueva numerada en `migrations/`.
+- `npx wrangler d1 migrations apply multienvase-stock-db --local`: aplica las migraciones a la base local (guardada en `.wrangler/`). Con `--remote` se aplican en producción.
+- `npx wrangler types`: regenera `worker-configuration.d.ts` (el tipo global `Env`) después de cambiar bindings en `wrangler.jsonc`. No editar ese archivo a mano.
+- `npx wrangler deploy`: despliega.
+
+## Arquitectura
+
+Un único Cloudflare Worker sirve la app y la API (`wrangler.jsonc`):
+- **Frontend**: React 19 + Vite en `src/`, compilado como archivos estáticos. Con `not_found_handling: "single-page-application"`, las rutas desconocidas devuelven `index.html`. Las llamadas a la API están en `src/api.ts`. El escaneo (`src/Escaner.tsx`) usa el `BarcodeDetector` nativo del navegador y, si no existe (Safari en iPhone, Chrome en escritorio), carga bajo demanda `barcode-detector/ponyfill`, con el `.wasm` de `zxing-wasm` servido desde la propia app y no desde un CDN. La cámara solo funciona en `https://` o en `localhost`. Hay dos pantallas, Contar y Resumen, y la actual se guarda en el hash de la URL (`#resumen`).
+- **Resumen y Excel**: `GET /api/resumen` suma las cantidades por producto (varios conteos del mismo producto se suman) en un rango `[desde, hasta)` en UTC, porque `creado_en` se guarda en UTC; el cliente convierte los días locales a UTC. El .xlsx se genera en el navegador con un escritor propio (`src/excel.ts`, sobre `fflate`). Las columnas del formato de importación de Startsoft están en `src/startsoft.ts` y **son provisorias**: todavía no tenemos el formato real.
+- **Sin conexión**: tiene tres partes.
+  - *La app*: el service worker sale de la plantilla `service-worker/sw.js`. Un plugin de `vite.config.ts` le agrega en cada build la lista de todos los archivos (incluido el lector de códigos, que se carga bajo demanda) y una versión calculada con un hash, y lo publica como `/sw.js`. Solo se registra en producción (`src/main.tsx`), y `/api/*` no pasa por él.
+  - *Los datos*: van en IndexedDB (`src/almacen.ts`). El catálogo completo se descarga con `GET /api/productos` cada vez que la app abre con conexión, y la búsqueda de un código mira primero ahí. Las sucursales quedan en `localStorage`.
+  - *Los conteos*: **siempre** se guardan primero como pendientes en el celular y después se envían (`src/sincronizacion.ts`). El envío se reintenta al volver la señal, al abrir la app y cada 30 s. Cada conteo lleva un `uuid` generado en el celular, y el servidor ignora los repetidos (`ON CONFLICT(uuid) DO NOTHING`), así que reenviar nunca duplica. También lleva su `creado_en` (la hora en que se contó); si viene en el futuro, el servidor usa su propia hora. Si el servidor rechaza un conteo (4xx), queda marcado con el error y no se reintenta: el usuario lo ve y puede descartarlo.
+- **API**: `worker/index.ts`. Todas las rutas de API van bajo `/api/`: `run_worker_first: ["/api/*"]` manda solo esas rutas al Worker y el resto se sirve como estático. El ruteo se hace a mano sobre `url.pathname` y `request.method`, sin librería de router. El frontend llama a la API con URLs relativas `/api/...`, en el mismo origen.
+- **Base de datos**: Cloudflare D1 (SQLite), disponible en el Worker como `env.DB`.
+
+**Cambios de base de datos: siempre con una migración nueva** creada con `wrangler d1 migrations create`. Nunca editar una migración ya aplicada.
+
+Modelo de datos (`migrations/`):
+- `sucursales`: las 4 sucursales, cargadas con IDs fijos.
+- `productos`: la clave es el `codigo` de Startsoft (TEXT).
+- `conteos`: registros de conteo que solo se agregan (`sucursal_id`, `producto_codigo`, `cantidad`, `costo` y `usuario` opcionales, y la fecha en `creado_en`). `uuid`, con índice único, sirve para que un conteo reenviado desde el celular no se duplique; los conteos anteriores a la migración 0002 lo tienen en NULL.
+
+TypeScript: `tsconfig.app.json` incluye solo `src/` y `tsconfig.node.json` solo `vite.config.ts`, así que **`tsc -b` no chequea `worker/`**. Los tipos del Worker vienen de `worker-configuration.d.ts`. Para chequearlo a mano:
+`npx tsc --ignoreConfig --noEmit --strict --skipLibCheck --target es2023 --module esnext --moduleResolution bundler --lib es2023 --types "" worker-configuration.d.ts worker/index.ts`
+
+API: los errores se devuelven como JSON `{ "error": "<mensaje en español>" }` con el status que corresponda.

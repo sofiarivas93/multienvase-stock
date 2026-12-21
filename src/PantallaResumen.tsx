@@ -1,0 +1,136 @@
+import { useEffect, useState } from "react";
+import { obtenerResumen, type FilaResumen, type Sucursal } from "./api";
+import { crearXlsx, descargar } from "./excel";
+import { useSincronizacion } from "./sincronizacion";
+import { COLUMNAS_STARTSOFT, HOJA_STARTSOFT } from "./startsoft";
+import { formatoNumero, hoy, inicioDelDia, mensaje } from "./util";
+
+const formatoHora = new Intl.DateTimeFormat("es-PY", {
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+// creado_en viene en UTC sin zona: "YYYY-MM-DD HH:MM:SS".
+function horaLocal(utc: string): string {
+  return formatoHora.format(new Date(`${utc.replace(" ", "T")}Z`));
+}
+
+function nombreArchivo(sucursal: Sucursal, desde: string, hasta: string): string {
+  const slug = sucursal.nombre
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .toLowerCase();
+  return `conteo_${slug}_${desde === hasta ? desde : `${desde}_a_${hasta}`}.xlsx`;
+}
+
+type Respuesta =
+  | { clave: string; tipo: "error"; mensaje: string }
+  | { clave: string; tipo: "listo"; filas: FilaResumen[] };
+
+export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
+  const [desde, setDesde] = useState(hoy);
+  const [hasta, setHasta] = useState(hoy);
+  const [respuesta, setRespuesta] = useState<Respuesta | null>(null);
+  const [recarga, setRecarga] = useState(0);
+
+  const sinEnviar = useSincronizacion().pendientes.filter((p) => p.sucursal_id === sucursal.id).length;
+  const rangoValido = desde !== "" && hasta !== "" && desde <= hasta;
+  // Mientras no llegue la respuesta de la consulta actual, se muestra "Cargando…".
+  const clave = `${sucursal.id}|${desde}|${hasta}|${recarga}`;
+  const estado = respuesta?.clave === clave ? respuesta : { tipo: "cargando" as const };
+
+  useEffect(() => {
+    if (!rangoValido) return;
+    let vigente = true;
+    const fin = inicioDelDia(hasta);
+    fin.setDate(fin.getDate() + 1);
+    obtenerResumen(sucursal.id, inicioDelDia(desde), fin)
+      .then((filas) => vigente && setRespuesta({ clave, tipo: "listo", filas }))
+      .catch((e) => vigente && setRespuesta({ clave, tipo: "error", mensaje: mensaje(e) }));
+    return () => {
+      vigente = false;
+    };
+  }, [sucursal.id, desde, hasta, rangoValido, clave]);
+
+  const filas = estado.tipo === "listo" ? estado.filas : [];
+  const totalConteos = filas.reduce((s, f) => s + f.conteos, 0);
+
+  function bajarExcel() {
+    descargar(crearXlsx(HOJA_STARTSOFT, COLUMNAS_STARTSOFT, filas), nombreArchivo(sucursal, desde, hasta));
+  }
+
+  return (
+    <>
+      <main className="contenido">
+        <div className="fila">
+          <label className="campo campo-fecha">
+            <span className="etiqueta">Desde</span>
+            <input type="date" className="control" value={desde} max={hasta || undefined}
+              onChange={(e) => setDesde(e.target.value)} />
+          </label>
+          <label className="campo campo-fecha">
+            <span className="etiqueta">Hasta</span>
+            <input type="date" className="control" value={hasta} min={desde || undefined}
+              onChange={(e) => setHasta(e.target.value)} />
+          </label>
+        </div>
+
+        {sinEnviar > 0 && (
+          <p className="aviso aviso-pendiente">
+            Hay {sinEnviar} {sinEnviar === 1 ? "conteo" : "conteos"} de esta sucursal guardados en el celular que
+            todavía no se enviaron: no aparecen en el resumen ni en el Excel.
+          </p>
+        )}
+
+        {!rangoValido ? (
+          <p className="aviso aviso-error">Elegí un rango válido: "Desde" no puede ser posterior a "Hasta".</p>
+        ) : estado.tipo === "cargando" ? (
+          <p className="vacio">Cargando…</p>
+        ) : estado.tipo === "error" ? (
+          <div className="aviso aviso-error" role="alert">
+            {estado.mensaje}{" "}
+            <button type="button" className="enlace" onClick={() => setRecarga((n) => n + 1)}>Reintentar</button>
+          </div>
+        ) : filas.length === 0 ? (
+          <p className="vacio">No hay conteos en {sucursal.nombre} para estas fechas.</p>
+        ) : (
+          <>
+            <p className="totales">
+              <strong>{filas.length}</strong> {filas.length === 1 ? "producto" : "productos"} ·{" "}
+              {totalConteos} {totalConteos === 1 ? "conteo" : "conteos"}
+            </p>
+            <ul className="lista">
+              {filas.map((f) => (
+                <li key={f.codigo} className="item">
+                  <div className="item-texto">
+                    <p className="item-nombre">{f.nombre}</p>
+                    <p className="item-detalle">
+                      <span className="codigo">{f.codigo}</span>
+                      {" · "}
+                      {f.conteos > 1 ? `${f.conteos} conteos, último ` : ""}
+                      {horaLocal(f.ultimo)}
+                    </p>
+                  </div>
+                  <p className="item-cantidad">
+                    {formatoNumero.format(f.cantidad)}
+                    {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </main>
+
+      <footer className="barra-inferior">
+        <button type="button" className="boton" onClick={bajarExcel} disabled={filas.length === 0 || !rangoValido}>
+          Descargar Excel
+        </button>
+      </footer>
+    </>
+  );
+}
