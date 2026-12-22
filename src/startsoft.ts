@@ -1,14 +1,39 @@
-import type { FilaResumen } from "./api";
+import type { FilaResumen, Sucursal } from "./api";
 import type { Columna } from "./excel";
 
-// Formato del Excel de importación de Startsoft.
-// PROVISORIO: todavía no tenemos el formato real. Cuando lo tengamos, ajustar
-// solo esto (títulos, orden y valor de cada columna, nombre de la hoja).
-export const HOJA_STARTSOFT = "Inventario";
+// Excel de ajuste de stock que se importa en Startsoft: una fila por producto
+// contado, con la existencia que tiene que quedar en esa sucursal y depósito.
+export const HOJA_STARTSOFT = "Hoja1";
 
-export const COLUMNAS_STARTSOFT: Columna<FilaResumen>[] = [
-  { titulo: "Código", ancho: 16, valor: (f) => f.codigo },
-  { titulo: "Descripción", ancho: 48, valor: (f) => f.nombre },
-  { titulo: "Unidad", ancho: 10, valor: (f) => f.unidad ?? "" },
-  { titulo: "Cantidad", ancho: 12, valor: (f) => f.cantidad },
-];
+// Mientras no se carguen los códigos reales de Startsoft en la tabla sucursales,
+// se usa el id con dos cifras ("01"). La pantalla de resumen avisa.
+export function codigosStartsoft(s: Sucursal) {
+  const provisorio = String(s.id).padStart(2, "0");
+  return {
+    sucursal: s.codigo_sucursal ?? provisorio,
+    deposito: s.codigo_deposito ?? provisorio,
+    provisorios: s.codigo_sucursal == null || s.codigo_deposito == null,
+  };
+}
+
+// Productos sin impuesto, costo o precio de venta: esas celdas quedan vacías.
+export function faltanDatos(f: FilaResumen): boolean {
+  return f.impuesto == null || f.costo == null || f.precio_venta == null;
+}
+
+// Los textos se escriben como texto en el Excel, así "01" no se convierte en 1.
+export function columnasStartsoft(s: Sucursal): Columna<FilaResumen>[] {
+  const codigos = codigosStartsoft(s);
+  return [
+    { titulo: "CODIGO DEL PRODUCTO", ancho: 22, valor: (f) => f.codigo },
+    { titulo: "DESCRIPCION DEL PRODUCTO", ancho: 48, valor: (f) => f.nombre },
+    { titulo: "IMPUESTO", ancho: 11, valor: (f) => f.impuesto ?? null },
+    { titulo: "EXISTENCIA", ancho: 12, valor: (f) => f.cantidad },
+    { titulo: "DEPOSITO", ancho: 11, valor: () => codigos.deposito },
+    { titulo: "COSTO", ancho: 12, valor: (f) => f.costo ?? null },
+    { titulo: "SUCURSAL", ancho: 11, valor: () => codigos.sucursal },
+    { titulo: "PRECIO DE VENTA", ancho: 17, valor: (f) => f.precio_venta ?? null },
+    { titulo: "VENCIMIENTO", ancho: 13, valor: () => 0 },
+    { titulo: "LOTE", ancho: 8, valor: () => 0 },
+  ];
+}

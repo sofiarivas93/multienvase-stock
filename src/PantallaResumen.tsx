@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { obtenerResumen, type FilaResumen, type Sucursal } from "./api";
 import { crearXlsx, descargar } from "./excel";
 import { useSincronizacion } from "./sincronizacion";
-import { COLUMNAS_STARTSOFT, HOJA_STARTSOFT } from "./startsoft";
+import { codigosStartsoft, columnasStartsoft, faltanDatos, HOJA_STARTSOFT } from "./startsoft";
 import { formatoNumero, hoy, inicioDelDia, mensaje } from "./util";
 
 const formatoHora = new Intl.DateTimeFormat("es-PY", {
@@ -24,7 +24,7 @@ function nombreArchivo(sucursal: Sucursal, desde: string, hasta: string): string
     .replace(/[^A-Za-z0-9]+/g, "_")
     .replace(/^_|_$/g, "")
     .toLowerCase();
-  return `conteo_${slug}_${desde === hasta ? desde : `${desde}_a_${hasta}`}.xlsx`;
+  return `ajuste_stock_${slug}_${desde === hasta ? desde : `${desde}_a_${hasta}`}.xlsx`;
 }
 
 type Respuesta =
@@ -58,9 +58,11 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
 
   const filas = estado.tipo === "listo" ? estado.filas : [];
   const totalConteos = filas.reduce((s, f) => s + f.conteos, 0);
+  const codigos = codigosStartsoft(sucursal);
+  const incompletos = filas.filter(faltanDatos).length;
 
   function bajarExcel() {
-    descargar(crearXlsx(HOJA_STARTSOFT, COLUMNAS_STARTSOFT, filas), nombreArchivo(sucursal, desde, hasta));
+    descargar(crearXlsx(HOJA_STARTSOFT, columnasStartsoft(sucursal), filas), nombreArchivo(sucursal, desde, hasta));
   }
 
   return (
@@ -99,6 +101,18 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
           <p className="vacio">No hay conteos en {sucursal.nombre} para estas fechas.</p>
         ) : (
           <>
+            {codigos.provisorios && (
+              <p className="aviso aviso-pendiente">
+                Faltan los códigos de Startsoft de esta sucursal. El Excel sale con sucursal {codigos.sucursal} y
+                depósito {codigos.deposito}: revisalos antes de importarlo.
+              </p>
+            )}
+            {incompletos > 0 && (
+              <p className="aviso aviso-pendiente">
+                {incompletos === 1 ? "1 producto no tiene" : `${incompletos} productos no tienen`} impuesto, costo o
+                precio de venta cargado: en el Excel esas celdas quedan vacías.
+              </p>
+            )}
             <p className="totales">
               <strong>{filas.length}</strong> {filas.length === 1 ? "producto" : "productos"} ·{" "}
               {totalConteos} {totalConteos === 1 ? "conteo" : "conteos"}

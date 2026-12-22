@@ -3,7 +3,12 @@ type Producto = {
   nombre: string;
   unidad: string | null;
   categoria: string | null;
+  impuesto: number | null;
+  costo: number | null;
+  precio_venta: number | null;
 };
+
+const COLUMNAS_PRODUCTO = "codigo, nombre, unidad, categoria, impuesto, costo, precio_venta";
 
 type NuevoConteo = {
   sucursal_id: number;
@@ -81,7 +86,7 @@ function validarConteo(body: unknown): NuevoConteo | string {
 
 function buscarProducto(env: Env, codigo: string): Promise<Producto | null> {
   return env.DB.prepare(
-    "SELECT codigo, nombre, unidad, categoria FROM productos WHERE codigo = ?"
+    `SELECT ${COLUMNAS_PRODUCTO} FROM productos WHERE codigo = ?`
   )
     .bind(codigo)
     .first<Producto>();
@@ -147,7 +152,7 @@ async function resumen(url: URL, env: Env): Promise<Response> {
   if (!sucursal) return error(`No existe la sucursal ${sucursalId}.`, 400);
 
   const { results } = await env.DB.prepare(
-    `SELECT p.codigo, p.nombre, p.unidad, p.categoria,
+    `SELECT p.codigo, p.nombre, p.unidad, p.categoria, p.impuesto, p.costo, p.precio_venta,
             ROUND(SUM(c.cantidad), 3) AS cantidad,
             COUNT(*) AS conteos,
             MAX(c.creado_en) AS ultimo
@@ -170,7 +175,7 @@ export default {
 
     if (pathname === "/api/sucursales" && method === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT id, nombre FROM sucursales ORDER BY id"
+        "SELECT id, nombre, codigo_sucursal, codigo_deposito FROM sucursales ORDER BY id"
       ).all();
       return Response.json(results);
     }
@@ -178,7 +183,7 @@ export default {
     // Catálogo completo, para buscar productos en el celular sin conexión.
     if (pathname === "/api/productos" && method === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT codigo, nombre, unidad, categoria FROM productos ORDER BY codigo"
+        `SELECT ${COLUMNAS_PRODUCTO} FROM productos ORDER BY codigo`
       ).all<Producto>();
       return Response.json(results);
     }

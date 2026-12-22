@@ -1,10 +1,20 @@
-export type Sucursal = { id: number; nombre: string };
+export type Sucursal = {
+  id: number;
+  nombre: string;
+  // Códigos en Startsoft, para el Excel de ajuste. null mientras no se carguen.
+  codigo_sucursal?: string | null;
+  codigo_deposito?: string | null;
+};
 
 export type Producto = {
   codigo: string;
   nombre: string;
   unidad: string | null;
   categoria: string | null;
+  // Para el Excel de ajuste; vienen de la exportación de productos de Startsoft.
+  impuesto?: number | null;
+  costo?: number | null;
+  precio_venta?: number | null;
 };
 
 export type Conteo = {

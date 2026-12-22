@@ -6,11 +6,13 @@
 //
 // Opciones (nombre exacto del encabezado en el CSV, si la detección automática falla):
 //   --codigo=<col>  --nombre=<col>  --unidad=<col>  --categoria=<col>
+//   --impuesto=<col>  --costo=<col>  --precio=<col>
 //   --separador=<;|,|tab>   (por defecto se detecta)
 //   --nombre-migracion=<texto>  (por defecto "productos_startsoft")
 //
 // Los códigos repetidos en la base se actualizan (ON CONFLICT ... DO UPDATE),
-// así que se puede generar una migración nueva con cada exportación.
+// así que se puede generar una migración nueva con cada exportación. Impuesto, costo
+// y precio solo se pisan si el CSV trae un valor: si faltan, queda el anterior.
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,14 +21,46 @@ const MIGRACIONES = join(import.meta.dirname, "..", "migrations");
 
 // Encabezados posibles para cada campo, ya normalizados (minúsculas, sin acentos ni signos).
 const ALIAS: Record<Campo, string[]> = {
-  codigo: ["codigo", "cod", "codigo articulo", "cod articulo", "codigo producto", "cod producto", "articulo", "id"],
-  nombre: ["nombre", "descripcion", "descripcion articulo", "articulo descripcion", "producto", "detalle"],
+  codigo: ["codigo", "codigo del producto", "codigo de producto", "cod", "codigo articulo", "cod articulo", "codigo producto", "cod producto", "articulo", "id"],
+  nombre: ["nombre", "descripcion", "descripcion del producto", "descripcion de producto", "descripcion articulo", "articulo descripcion", "producto", "detalle"],
   unidad: ["unidad", "unidad medida", "unidad de medida", "um", "u m", "medida", "presentacion"],
   categoria: ["categoria", "rubro", "familia", "grupo", "linea", "seccion", "subrubro"],
+  impuesto: ["impuesto", "iva", "tasa iva", "tasa", "gravado", "tipo iva"],
+  costo: ["costo", "costo unitario", "costo del producto", "precio costo", "precio de costo", "ultimo costo", "costo promedio"],
+  precio: ["precio de venta", "precio venta", "precio", "pvp", "precio publico", "precio de lista", "precio lista"],
 };
 
-type Campo = "codigo" | "nombre" | "unidad" | "categoria";
-type Producto = Record<Campo, string | null>;
+type Campo = "codigo" | "nombre" | "unidad" | "categoria" | "impuesto" | "costo" | "precio";
+type CampoNumero = "impuesto" | "costo" | "precio";
+type Producto = Record<Exclude<Campo, CampoNumero>, string | null> & Record<CampoNumero, number | null>;
+
+// Números como los exporta un sistema en Paraguay: "31.500", "31500", "1.234.567",
+// "12,5", "1.234,50" o "1,234.50". Un único separador seguido de exactamente
+// 3 cifras se toma como de miles (los montos en guaraníes no tienen decimales).
+function leerNumero(texto: string): number | null {
+  let s = texto.replace(/[^0-9.,-]/g, "");
+  if (!/\d/.test(s)) return null;
+  const ultimoPunto = s.lastIndexOf(".");
+  const ultimaComa = s.lastIndexOf(",");
+  if (ultimoPunto !== -1 && ultimaComa !== -1) {
+    const decimal = ultimoPunto > ultimaComa ? "." : ",";
+    s = s.split(decimal === "." ? "," : ".").join("").replace(",", ".");
+  } else {
+    const sep = ultimoPunto !== -1 ? "." : ultimaComa !== -1 ? "," : null;
+    if (sep) {
+      const partes = s.split(sep);
+      s = partes.length > 2 || partes[1].length === 3 ? partes.join("") : partes.join(".");
+    }
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+// "10", "10%", "IVA 10", "Gravado 5%", "Exenta".
+function leerImpuesto(texto: string): number | null {
+  if (/exent/i.test(texto)) return 0;
+  return leerNumero(texto);
+}
 
 function normalizar(s: string): string {
   return s
@@ -113,6 +147,10 @@ function sqlTexto(v: string | null): string {
   return v === null ? "NULL" : `'${v.replace(/'/g, "''")}'`;
 }
 
+function sqlNumero(v: number | null): string {
+  return v === null ? "NULL" : String(v);
+}
+
 function siguienteNumeroMigracion(): string {
   const numeros = readdirSync(MIGRACIONES)
     .map((f) => /^(\d+)_/.exec(f)?.[1])
@@ -172,13 +210,29 @@ function main() {
   let sinCodigo = 0;
   let sinNombre = 0;
   let repetidos = 0;
+  const numerosInvalidos: string[] = [];
+  const numero = (fila: string[], campo: CampoNumero, codigo: string): number | null => {
+    const v = valor(fila, campo);
+    if (v === null) return null;
+    const n = campo === "impuesto" ? leerImpuesto(v) : leerNumero(v);
+    if (n === null || n < 0) numerosInvalidos.push(`${codigo}: ${campo} "${v}"`);
+    return n === null || n < 0 ? null : n;
+  };
   for (const fila of filas) {
     const codigo = valor(fila, "codigo");
     const nombre = valor(fila, "nombre");
     if (codigo === null) { sinCodigo++; continue; }
     if (nombre === null) { sinNombre++; continue; }
     if (productos.has(codigo)) repetidos++;
-    productos.set(codigo, { codigo, nombre, unidad: valor(fila, "unidad"), categoria: valor(fila, "categoria") });
+    productos.set(codigo, {
+      codigo,
+      nombre,
+      unidad: valor(fila, "unidad"),
+      categoria: valor(fila, "categoria"),
+      impuesto: numero(fila, "impuesto", codigo),
+      costo: numero(fila, "costo", codigo),
+      precio: numero(fila, "precio", codigo),
+    });
   }
 
   if (productos.size === 0) {
@@ -186,18 +240,22 @@ function main() {
     process.exit(1);
   }
 
-  const numero = siguienteNumeroMigracion();
+  const numeroMigracion = siguienteNumeroMigracion();
   const nombreMigracion = normalizar(opciones["nombre-migracion"] ?? "productos_startsoft").replace(/ /g, "_");
-  const archivo = join(MIGRACIONES, `${numero}_${nombreMigracion}.sql`);
+  const archivo = join(MIGRACIONES, `${numeroMigracion}_${nombreMigracion}.sql`);
 
   const lineas = [
-    `-- Migration number: ${numero} \t ${new Date().toISOString()}`,
+    `-- Migration number: ${numeroMigracion} \t ${new Date().toISOString()}`,
     `-- Generada por scripts/importar-productos.ts desde ${ruta.split(/[\\/]/).pop()}`,
     `-- ${productos.size} productos`,
     "",
     ...[...productos.values()].map((p) =>
-      `INSERT INTO productos (codigo, nombre, unidad, categoria) VALUES (${sqlTexto(p.codigo)}, ${sqlTexto(p.nombre)}, ${sqlTexto(p.unidad)}, ${sqlTexto(p.categoria)}) ` +
-      `ON CONFLICT(codigo) DO UPDATE SET nombre = excluded.nombre, unidad = excluded.unidad, categoria = excluded.categoria;`,
+      `INSERT INTO productos (codigo, nombre, unidad, categoria, impuesto, costo, precio_venta) VALUES (` +
+      `${sqlTexto(p.codigo)}, ${sqlTexto(p.nombre)}, ${sqlTexto(p.unidad)}, ${sqlTexto(p.categoria)}, ` +
+      `${sqlNumero(p.impuesto)}, ${sqlNumero(p.costo)}, ${sqlNumero(p.precio)}) ` +
+      `ON CONFLICT(codigo) DO UPDATE SET nombre = excluded.nombre, unidad = excluded.unidad, categoria = excluded.categoria, ` +
+      `impuesto = COALESCE(excluded.impuesto, impuesto), costo = COALESCE(excluded.costo, costo), ` +
+      `precio_venta = COALESCE(excluded.precio_venta, precio_venta);`,
     ),
     "",
   ];
@@ -206,6 +264,11 @@ function main() {
   console.log(`\n${productos.size} productos -> ${archivo}`);
   if (sinCodigo) console.warn(`  Omitidas ${sinCodigo} filas sin código.`);
   if (sinNombre) console.warn(`  Omitidas ${sinNombre} filas sin nombre.`);
+  if (numerosInvalidos.length) {
+    console.warn(`  ${numerosInvalidos.length} valores numéricos no se entendieron y quedaron vacíos:`);
+    for (const m of numerosInvalidos.slice(0, 10)) console.warn(`    ${m}`);
+    if (numerosInvalidos.length > 10) console.warn("    …");
+  }
   if (repetidos) console.warn(`  ${repetidos} códigos repetidos en el CSV (quedó la última fila).`);
   console.log("\nAplicala con: npx wrangler d1 migrations apply multienvase-stock-db --local");
 }

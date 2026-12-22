@@ -19,7 +19,7 @@ PWA: `public/manifest.webmanifest` y los íconos de `public/` la hacen instalabl
 - `npm run preview`: sirve el build de producción en local.
 - Ojo con `npx wrangler dev`: después del primer build usa la configuración redirigida en `dist/` y sirve ese Worker compilado, no `worker/index.ts`. Hay que correr `npm run build` antes, o usar `npm run dev`.
 - Todavía no hay tests.
-- `npm run importar:productos -- <archivo.csv>`: lee el CSV de productos exportado de Startsoft y genera la siguiente migración numerada con los INSERT (es un upsert por `codigo`, así que cada exportación nueva va en una migración nueva). Si no reconoce los encabezados, se indican con `--codigo=<col> --nombre=<col> --unidad=<col> --categoria=<col>`.
+- `npm run importar:productos -- <archivo.csv>`: lee el CSV de productos exportado de Startsoft y genera la siguiente migración numerada con los INSERT (es un upsert por `codigo`, así que cada exportación nueva va en una migración nueva). También lee impuesto, costo y precio de venta (números en formato paraguayo: "31.500" = 31500); si una exportación no los trae, se conservan los anteriores. Si no reconoce los encabezados, se indican con `--codigo=<col> --nombre=<col> --unidad=<col> --categoria=<col> --impuesto=<col> --costo=<col> --precio=<col>`.
 
 Wrangler / D1:
 - `npx wrangler d1 migrations create multienvase-stock-db <nombre>`: crea una migración nueva numerada en `migrations/`.
@@ -31,7 +31,7 @@ Wrangler / D1:
 
 Un único Cloudflare Worker sirve la app y la API (`wrangler.jsonc`):
 - **Frontend**: React 19 + Vite en `src/`, compilado como archivos estáticos. Con `not_found_handling: "single-page-application"`, las rutas desconocidas devuelven `index.html`. Las llamadas a la API están en `src/api.ts`. El escaneo (`src/Escaner.tsx`) usa el `BarcodeDetector` nativo del navegador y, si no existe (Safari en iPhone, Chrome en escritorio), carga bajo demanda `barcode-detector/ponyfill`, con el `.wasm` de `zxing-wasm` servido desde la propia app y no desde un CDN. La cámara solo funciona en `https://` o en `localhost`. Hay dos pantallas, Contar y Resumen, y la actual se guarda en el hash de la URL (`#resumen`).
-- **Resumen y Excel**: `GET /api/resumen` suma las cantidades por producto (varios conteos del mismo producto se suman) en un rango `[desde, hasta)` en UTC, porque `creado_en` se guarda en UTC; el cliente convierte los días locales a UTC. El .xlsx se genera en el navegador con un escritor propio (`src/excel.ts`, sobre `fflate`). Las columnas del formato de importación de Startsoft están en `src/startsoft.ts` y **son provisorias**: todavía no tenemos el formato real.
+- **Resumen y Excel**: `GET /api/resumen` suma las cantidades por producto (varios conteos del mismo producto se suman) en un rango `[desde, hasta)` en UTC, porque `creado_en` se guarda en UTC; el cliente convierte los días locales a UTC. El .xlsx se genera en el navegador con un escritor propio (`src/excel.ts`, sobre `fflate`). El Excel es el **ajuste de stock de Startsoft** (`src/startsoft.ts`): una fila por producto contado, con EXISTENCIA = total contado; los productos no contados no van, así en Startsoft quedan como estaban. Impuesto, costo y precio salen de `productos`; depósito y sucursal salen de `sucursales.codigo_deposito` y `codigo_sucursal`, y se escriben como texto ("01", no 1). Si falta algún dato, la pantalla de resumen avisa; si faltan los códigos de la sucursal, se usa el id con dos cifras como provisorio. VENCIMIENTO y LOTE van en 0.
 - **Sin conexión**: tiene tres partes.
   - *La app*: el service worker sale de la plantilla `service-worker/sw.js`. Un plugin de `vite.config.ts` le agrega en cada build la lista de todos los archivos (incluido el lector de códigos, que se carga bajo demanda) y una versión calculada con un hash, y lo publica como `/sw.js`. Solo se registra en producción (`src/main.tsx`), y `/api/*` no pasa por él.
   - *Los datos*: van en IndexedDB (`src/almacen.ts`). El catálogo completo se descarga con `GET /api/productos` cada vez que la app abre con conexión, y la búsqueda de un código mira primero ahí. Las sucursales quedan en `localStorage`.
@@ -42,8 +42,8 @@ Un único Cloudflare Worker sirve la app y la API (`wrangler.jsonc`):
 **Cambios de base de datos: siempre con una migración nueva** creada con `wrangler d1 migrations create`. Nunca editar una migración ya aplicada.
 
 Modelo de datos (`migrations/`):
-- `sucursales`: las 4 sucursales, cargadas con IDs fijos.
-- `productos`: la clave es el `codigo` de Startsoft (TEXT).
+- `sucursales`: las 4 sucursales, cargadas con IDs fijos, con sus códigos de sucursal y depósito en Startsoft (TEXT, NULL hasta que se carguen).
+- `productos`: la clave es el `codigo` de Startsoft (TEXT). `impuesto` (10 o 5), `costo` y `precio_venta` son para el Excel de ajuste.
 - `conteos`: registros de conteo que solo se agregan (`sucursal_id`, `producto_codigo`, `cantidad`, `costo` y `usuario` opcionales, y la fecha en `creado_en`). `uuid`, con índice único, sirve para que un conteo reenviado desde el celular no se duplique; los conteos anteriores a la migración 0002 lo tienen en NULL.
 
 TypeScript: `tsconfig.app.json` incluye solo `src/` y `tsconfig.node.json` solo `vite.config.ts`, así que **`tsc -b` no chequea `worker/`**. Los tipos del Worker vienen de `worker-configuration.d.ts`. Para chequearlo a mano:
