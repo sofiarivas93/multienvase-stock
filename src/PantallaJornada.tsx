@@ -23,7 +23,7 @@ type Datos = {
 };
 
 // Jornada (administración): abrir una jornada con sus zonas y responsables, y seguir el
-// avance por zona: cerrar, reabrir, mandar a recontar y pasar a revisión.
+// avance por zona: cerrar, reabrir y pasar a revisión.
 export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
   const [datos, setDatos] = useState<{ clave: string; d: Datos } | { clave: string; error: string } | null>(null);
   const [recarga, setRecarga] = useState(0);
@@ -311,22 +311,6 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jo
                     Reabrir
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="enlace enlace-peligro"
-                  disabled={ocupado || z.conteos === 0}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `¿Recontar «${z.nombre}»? Los ${z.conteos} conteos de ahora dejan de sumar (quedan en el historial) y la zona se cuenta de nuevo.`,
-                      )
-                    ) {
-                      void zona(z, "recontar");
-                    }
-                  }}
-                >
-                  Recontar
-                </button>
               </div>
             </li>
           );

@@ -1,6 +1,6 @@
 // Jornada activa de cada sucursal y zona elegida, guardadas en el celular para poder
 // contar sin conexión. Se actualizan al abrir la app, al volver la señal y cada minuto
-// (administración puede cerrar, reabrir o mandar a recontar una zona).
+// (administración puede cerrar o reabrir una zona).
 import { useSyncExternalStore } from "react";
 import { obtenerJornadaActiva, type Jornada, type ZonaDeJornada } from "./api";
 

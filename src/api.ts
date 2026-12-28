@@ -169,6 +169,9 @@ export type Registro = {
   usuario_id: number | null;
   usuario: string | null;
   zona: string | null;
+  zona_id: number | null;
+  anulado_en: string | null; // UTC; solo llegan anulados si se piden (administración)
+  anulado_por: string | null; // nombre de quien lo anuló
   estado_jornada: EstadoJornada | null; // null en registros anteriores a las jornadas
   zona_cerrada_en: string | null;
 };
@@ -176,7 +179,8 @@ export type Registro = {
 // Por rango de fechas de una sucursal ("Lo contado") o por jornada (revisión).
 export function obtenerRegistros(
   ambito: { sucursalId: number; desde: Date; hasta: Date } | { jornadaId: number },
-  opciones: { soloMios?: boolean; productoCodigo?: string } = {},
+  // anulados (solo administración): "incluir" los suma a lo vigente, "solo" trae nada más que esos.
+  opciones: { soloMios?: boolean; productoCodigo?: string; anulados?: "incluir" | "solo" } = {},
 ): Promise<Registro[]> {
   const q =
     "jornadaId" in ambito
@@ -184,6 +188,7 @@ export function obtenerRegistros(
       : rango(ambito.sucursalId, ambito.desde, ambito.hasta);
   if (opciones.soloMios) q.set("solo_mios", "1");
   if (opciones.productoCodigo) q.set("producto_codigo", opciones.productoCodigo);
+  if (opciones.anulados) q.set("anulados", opciones.anulados);
   return pedir(`/api/registros?${q}`);
 }
 
@@ -220,7 +225,7 @@ export function obtenerJornadaActiva(sucursalId: number): Promise<{ jornada: Jor
   return pedir(`/api/jornada-activa?sucursal_id=${sucursalId}`);
 }
 
-export type AccionZona = "cerrar" | "reabrir" | "recontar" | "asignar";
+export type AccionZona = "cerrar" | "reabrir" | "asignar";
 
 export function accionZona(jornadaId: number, zonaId: number, accion: AccionZona, usuarioId?: number | null) {
   return pedir(

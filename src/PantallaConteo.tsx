@@ -5,11 +5,16 @@ import { buscarPorBarras, buscarProductos, invalidarIndice, normalizar, type Res
 import { Escaner } from "./Escaner";
 import { accionZona } from "./api";
 import { actualizarJornada, elegirZona, useJornada, useZonaElegida } from "./jornada";
+import { olvidarRecarga, verRecarga } from "./recarga";
 import { useUsuario } from "./sesion";
 import {
   anularRegistro, registrarConteo, registrarNoEncontrado, useSincronizacion, type Lugar,
 } from "./sincronizacion";
 import { formatoNumero, mensaje } from "./util";
+
+// El botón de escanear con la cámara está oculto por ahora: se busca escribiendo el código
+// (también el de barras). Poner en true para mostrarlo.
+const MOSTRAR_ESCANER = false;
 
 // Busca un código exacto: primero en el catálogo guardado en el celular (funciona sin
 // conexión) y, si no está, en el servidor, por si es un producto nuevo.
@@ -168,7 +173,10 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
 }
 
 function Contador({ lugar }: { lugar: Lugar }) {
-  const [modo, setModo] = useState<Modo>({ tipo: "buscar" });
+  const [pedido] = useState(() => verRecarga(lugar.sucursal_id, lugar.zona_id));
+  const [modo, setModo] = useState<Modo>(() =>
+    pedido?.tipo === "no_encontrado" ? { tipo: "no_encontrado", codigo: pedido.codigo ?? "" } : { tipo: "buscar" },
+  );
   const [consulta, setConsulta] = useState("");
   const [resultado, setResultado] = useState<{ consulta: string; r: Resultado } | null>(null);
   const [buscando, setBuscando] = useState(false);
@@ -177,7 +185,7 @@ function Contador({ lugar }: { lugar: Lugar }) {
   const [errorBuscar, setErrorBuscar] = useState<string | null>(null);
 
   const [cantidad, setCantidad] = useState("");
-  const [descripcion, setDescripcion] = useState("");
+  const [descripcion, setDescripcion] = useState(pedido?.tipo === "no_encontrado" ? pedido.nombre : "");
   const [guardando, setGuardando] = useState(false);
   const [errorGuardar, setErrorGuardar] = useState<string | null>(null);
   // Lo último guardado, para el aviso y para poder anularlo ahí mismo si fue un error de tipeo.
@@ -190,6 +198,26 @@ function Contador({ lugar }: { lugar: Lugar }) {
   const [escaneando, setEscaneando] = useState(false);
   const cantidadRef = useRef<HTMLInputElement>(null);
   const descripcionRef = useRef<HTMLTextAreaElement>(null);
+
+  // "Volver a cargar" pedido desde Lo contado después de anular: un no encontrado ya arranca
+  // abierto (ver los useState de arriba); un producto se busca por su código.
+  useEffect(() => {
+    if (!pedido) return;
+    olvidarRecarga();
+    if (pedido.tipo !== "conteo" || !pedido.codigo) return;
+    const codigo = pedido.codigo;
+    let vigente = true;
+    buscarPorCodigo(codigo)
+      .then((producto) => {
+        if (!vigente) return;
+        if (producto) setModo({ tipo: "contar", producto });
+        else setConsulta(codigo);
+      })
+      .catch(() => vigente && setConsulta(codigo));
+    return () => {
+      vigente = false;
+    };
+  }, [pedido]);
 
   useEffect(() => {
     if (modo.tipo === "contar") cantidadRef.current?.focus();
@@ -315,6 +343,18 @@ function Contador({ lugar }: { lugar: Lugar }) {
     }
   }
 
+  // Después de anular lo último guardado: vuelve a abrir ese producto para cargar la cantidad correcta.
+  function recargarUltimo() {
+    if (!ultimoGuardado) return;
+    const u = ultimoGuardado;
+    if (u.tipo === "no_encontrado") {
+      registrarComoNoEncontrado(u.codigo ?? "");
+      setDescripcion(u.nombre);
+    } else if (u.codigo) {
+      void buscar(u.codigo);
+    }
+  }
+
   const campoCantidad = (unidad: string | null) => (
     <label className="campo">
       <span className="etiqueta">Cantidad contada{unidad ? ` (${unidad})` : ""}</span>
@@ -336,9 +376,12 @@ function Contador({ lugar }: { lugar: Lugar }) {
     <>
       <main className="contenido">
         {ultimoGuardado?.anulado ? (
-          <p className="aviso aviso-neutro" role="status">
-            Anulado: {ultimoGuardado.texto}. Si hacía falta, volvé a contarlo.
-          </p>
+          <div className="aviso aviso-neutro aviso-con-accion" role="status">
+            <span>Anulado: {ultimoGuardado.texto}.</span>
+            <button type="button" className="enlace" onClick={recargarUltimo}>
+              Volver a cargar
+            </button>
+          </div>
         ) : (
           ultimoGuardado && (
             <div className={`aviso aviso-con-accion ${ultimoEnviado ? "aviso-ok" : "aviso-pendiente"}`} role="status">
@@ -504,7 +547,7 @@ function Contador({ lugar }: { lugar: Lugar }) {
         )}
       </main>
 
-      <footer className="barra-inferior">
+      {(modo.tipo !== "buscar" || MOSTRAR_ESCANER) && <footer className="barra-inferior">
         {modo.tipo === "buscar" ? (
           <button type="button" className="boton" onClick={() => setEscaneando(true)} disabled={buscando}>
             Escanear código
@@ -514,7 +557,7 @@ function Contador({ lugar }: { lugar: Lugar }) {
             {guardando ? "Guardando…" : modo.tipo === "contar" ? "Guardar conteo" : "Guardar no encontrado"}
           </button>
         )}
-      </footer>
+      </footer>}
 
       {escaneando && (
         <Escaner

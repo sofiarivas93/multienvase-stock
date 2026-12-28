@@ -1,9 +1,9 @@
 // Zonas, jornadas de conteo y tablero de avance.
 //
 // Una sucursal tiene a lo sumo una jornada activa (abierta o en revisión). Cada zona
-// de la jornada tiene una ronda: al recontarla sube la ronda y solo suman los conteos
-// de la ronda actual. La ronda de un conteo se decide por la hora en que se contó, así
-// lo que se cargó sin conexión antes del reconteo no se mezcla con lo nuevo.
+// de la jornada tiene una ronda y solo suman los conteos de la ronda actual. La opción de
+// recontar (subir la ronda) se quitó: hoy la ronda no cambia, pero las jornadas que se
+// recontaron antes siguen sumando solo su última ronda.
 import { error, idEntero, leerJson, soloAdmin, utc, type Usuario } from "./comun";
 
 export type Jornada = {
@@ -276,7 +276,7 @@ export async function agregarZona(jornada: Jornada, request: Request, env: Env):
   return Response.json({ ok: true }, { status: 201 });
 }
 
-// POST /api/jornadas/:id/zonas/:zona/(cerrar|reabrir|recontar|asignar)
+// POST /api/jornadas/:id/zonas/:zona/(cerrar|reabrir|asignar)
 export async function accionZona(
   jornada: Jornada,
   zonaId: number,
@@ -302,12 +302,6 @@ export async function accionZona(
   } else if (accion === "reabrir") {
     consulta = env.DB.prepare(
       "UPDATE jornada_zonas SET cerrada_en = NULL, cerrada_por = NULL WHERE jornada_id = ? AND zona_id = ?"
-    ).bind(jornada.id, zonaId);
-  } else if (accion === "recontar") {
-    // Empieza una ronda nueva: lo contado hasta ahora en la zona deja de sumar.
-    consulta = env.DB.prepare(
-      `UPDATE jornada_zonas SET ronda = ronda + 1, ronda_desde = datetime('now'), cerrada_en = NULL, cerrada_por = NULL
-        WHERE jornada_id = ? AND zona_id = ?`
     ).bind(jornada.id, zonaId);
   } else if (accion === "asignar") {
     const b = await leerJson(request);

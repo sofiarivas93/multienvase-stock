@@ -32,7 +32,7 @@ export function DetalleProducto(props: {
 
   useEffect(() => {
     let vigente = true;
-    obtenerRegistros({ jornadaId }, { productoCodigo: codigo })
+    obtenerRegistros({ jornadaId }, { productoCodigo: codigo, anulados: "incluir" })
       .then((registros) => vigente && setRespuesta({ tipo: "listo", registros }))
       .catch((e) => vigente && setRespuesta({ tipo: "error", mensaje: mensaje(e) }));
     return () => {
@@ -63,7 +63,8 @@ export function DetalleProducto(props: {
   // Dos o más personas contaron el mismo producto en la misma zona: puede que lo hayan
   // contado dos veces. En zonas distintas es normal (está en dos lugares) y se suma.
   const porZona = new Map<string, Set<unknown>>();
-  for (const r of respuesta.registros) {
+  const vigentes = respuesta.registros.filter((r) => !r.anulado_en);
+  for (const r of vigentes) {
     const z = r.zona ?? "sin zona";
     porZona.set(z, (porZona.get(z) ?? new Set()).add(r.usuario_id ?? r.usuario));
   }
@@ -80,13 +81,18 @@ export function DetalleProducto(props: {
       {errorAnular && <p className="aviso aviso-error" role="alert">{errorAnular}</p>}
       <ul className="sublista">
         {respuesta.registros.map((r) => (
-          <li key={r.uuid ?? `id-${r.id}`} className="subitem">
+          <li key={r.uuid ?? `id-${r.id}`} className={r.anulado_en ? "subitem subitem-anulado" : "subitem"}>
             <span className="subitem-texto">
               {r.zona && <>{r.zona} · </>}
               {r.usuario ?? "sin usuario"} · {horaLocal(r.creado_en)}
+              {r.anulado_en && (
+                <span className="subitem-nota">
+                  Anulado por {r.anulado_por ?? "?"} · {horaLocal(r.anulado_en)}
+                </span>
+              )}
             </span>
             <span className="subitem-cantidad">{formatoNumero.format(r.cantidad)}</span>
-            {r.uuid && !soloLectura && (
+            {r.uuid && !r.anulado_en && !soloLectura && (
               <button
                 type="button"
                 className="enlace enlace-peligro"

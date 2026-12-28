@@ -556,6 +556,19 @@ li + li > .item-boton {
   color: var(--texto-suave);
 }
 
+/* Anulados: quedan en el historial, tachados. */
+.subitem-anulado .subitem-cantidad,
+.item-anulado .item-cantidad {
+  text-decoration: line-through;
+  color: var(--texto-suave);
+}
+
+.subitem-nota {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--error-texto);
+}
+
 .subitem-cantidad {
   font-weight: 700;
   font-variant-numeric: tabular-nums;

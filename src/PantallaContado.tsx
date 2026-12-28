@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { obtenerRegistros, type Registro } from "./api";
-import { useJornada } from "./jornada";
+import { elegirZona, useJornada } from "./jornada";
+import { pedirRecarga } from "./recarga";
 import { useUsuario } from "./sesion";
 import { anularRegistro, esAnulacion, useSincronizacion } from "./sincronizacion";
 import { confirmarAnulacion, formatoNumero, hoy, inicioDelDia, mensaje, motivoNoAnular } from "./util";
@@ -31,6 +32,8 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
   const [recarga, setRecarga] = useState(0);
   const [anulando, setAnulando] = useState<string | null>(null);
   const [errorAnular, setErrorAnular] = useState<string | null>(null);
+  // Lo último anulado desde acá, para ofrecer volver a cargarlo.
+  const [recienAnulado, setRecienAnulado] = useState<Fila | null>(null);
   // Anulados desde esta pantalla: no se muestran aunque la lista del servidor todavía
   // no se haya actualizado.
   const [anulados, setAnulados] = useState<ReadonlySet<string>>(new Set());
@@ -79,6 +82,9 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
       usuario_id: p.usuario_id ?? null,
       usuario: p.usuario_nombre ?? null,
       zona: p.zona_nombre ?? null,
+      zona_id: p.zona_id ?? null,
+      anulado_en: null,
+      anulado_por: null,
       // Lo que no se envió todavía toma el estado de la jornada guardada en el celular: si su
       // jornada ya no es la activa, se cerró.
       estado_jornada:
@@ -103,12 +109,14 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
     if (!confirmarAnulacion({ ...f, usuario: null })) return;
     setAnulando(f.uuid);
     setErrorAnular(null);
+    setRecienAnulado(null);
     try {
       await anularRegistro({
         tipo: f.tipo, uuid: f.uuid, sucursal_id: sucursalId, codigo: f.codigo,
         nombre: f.nombre, unidad: f.unidad, cantidad: f.cantidad,
       });
       setAnulados((s) => new Set(s).add(f.uuid as string));
+      setRecienAnulado(f);
       setRecarga((n) => n + 1);
     } catch (e) {
       setErrorAnular(mensaje(e));
@@ -117,9 +125,29 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
     }
   }
 
+  // Abre Contar con ese producto (y su zona) para cargar la cantidad correcta.
+  function volverACargar(f: Fila) {
+    if (f.zona_id !== null) elegirZona(sucursalId, f.zona_id);
+    pedirRecarga({ sucursal_id: sucursalId, zona_id: f.zona_id, tipo: f.tipo, codigo: f.codigo, nombre: f.nombre });
+    location.hash = "";
+  }
+
   return (
     <main className="contenido">
       {errorAnular && <p className="aviso aviso-error" role="alert">{errorAnular}</p>}
+      {recienAnulado && (
+        <div className="aviso aviso-neutro aviso-con-accion" role="status">
+          <span>
+            Anulado: {formatoNumero.format(recienAnulado.cantidad)}
+            {recienAnulado.unidad ? ` ${recienAnulado.unidad}` : ""} de {recienAnulado.nombre}. Queda en el historial.
+          </span>
+          {!recienAnulado.zona_cerrada_en && recienAnulado.estado_jornada !== "exportada" && (
+            <button type="button" className="enlace" onClick={() => volverACargar(recienAnulado)}>
+              Volver a cargar
+            </button>
+          )}
+        </div>
+      )}
       {estado.tipo === "error" && (
         <div className="aviso aviso-pendiente" role="status">
           {ultimas.has(claveLista)

@@ -288,6 +288,10 @@ async function leerRango(url: URL, env: Env): Promise<{ sucursalId: number; desd
 // ese producto.
 async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Response> {
   const soloMios = usuario.rol !== "admin" || url.searchParams.get("solo_mios") === "1";
+  // Historial de anulados, solo para administración: "incluir" los suma a lo vigente, "solo" trae nada más que esos.
+  const anulados = usuario.rol === "admin" ? url.searchParams.get("anulados") : null;
+  const filtroAnulados = (t: string) =>
+    anulados === "solo" ? ` AND ${t}.anulado_en IS NOT NULL` : anulados === "incluir" ? "" : ` AND ${t}.anulado_en IS NULL`;
   const producto = url.searchParams.get("producto_codigo")?.trim() || null;
 
   let ambito: (t: string) => { join: string; where: string; params: unknown[] };
@@ -309,7 +313,7 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
     const a = ambito(t);
     return {
       join: a.join,
-      where: `${a.where} AND ${t}.anulado_en IS NULL${soloMios ? ` AND ${t}.usuario_id = ?` : ""}${extra}`,
+      where: `${a.where}${filtroAnulados(t)}${soloMios ? ` AND ${t}.usuario_id = ?` : ""}${extra}`,
       params: [...a.params, ...(soloMios ? [usuario.id] : []), ...extraParams],
     };
   };
@@ -319,10 +323,12 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
   const conteos =
     `SELECT 'conteo' AS tipo, c.id, c.uuid, c.producto_codigo AS codigo, p.nombre, p.unidad, c.cantidad,
             c.creado_en, c.usuario_id, COALESCE(u.nombre, c.usuario) AS usuario, z.nombre AS zona,
-            j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en
+            c.zona_id, j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en,
+            c.anulado_en, ua.nombre AS anulado_por
        FROM conteos c
        ${pc.join}
        LEFT JOIN jornadas j ON j.id = c.jornada_id
+       LEFT JOIN usuarios ua ON ua.id = c.anulado_por
        JOIN productos p ON p.codigo = c.producto_codigo
        LEFT JOIN usuarios u ON u.id = c.usuario_id
        LEFT JOIN zonas z ON z.id = c.zona_id
@@ -330,10 +336,12 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
   const noEncontrados =
     `SELECT 'no_encontrado' AS tipo, n.id, n.uuid, n.codigo, n.descripcion AS nombre, NULL AS unidad, n.cantidad,
             n.creado_en, n.usuario_id, u.nombre AS usuario, z.nombre AS zona,
-            j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en
+            n.zona_id, j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en,
+            n.anulado_en, ua.nombre AS anulado_por
        FROM no_encontrados n
        ${pn.join}
        LEFT JOIN jornadas j ON j.id = n.jornada_id
+       LEFT JOIN usuarios ua ON ua.id = n.anulado_por
        LEFT JOIN usuarios u ON u.id = n.usuario_id
        LEFT JOIN zonas z ON z.id = n.zona_id
       WHERE ${pn.where}`;
@@ -458,7 +466,7 @@ export default {
       const jornada = await buscarJornada(env, Number(matchJornada[1]));
       if (!jornada) return error("No existe esa jornada.", 404);
       const resto = matchJornada[2] ?? "";
-      const matchZona = resto.match(/^\/zonas\/(\d+)\/(cerrar|reabrir|recontar|asignar)$/);
+      const matchZona = resto.match(/^\/zonas\/(\d+)\/(cerrar|reabrir|asignar)$/);
       if (matchZona && method === "POST") {
         return accionZona(jornada, Number(matchZona[1]), matchZona[2], request, env, usuario);
       }

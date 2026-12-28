@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   cambiarEstadoJornada, obtenerJornadas, obtenerNoEncontrados, obtenerResumen, obtenerSinContar,
-  type FilaResumen, type Jornada, type NoEncontrado, type Sucursal,
+  obtenerRegistros, type FilaResumen, type Jornada, type NoEncontrado, type Registro, type Sucursal,
 } from "./api";
 import { crearXlsx, descargar } from "./excel";
 import { DetalleProducto } from "./DetalleProducto";
@@ -45,7 +45,7 @@ const ESTADOS: Record<Jornada["estado"], string> = {
 
 type Respuesta =
   | { clave: string; tipo: "error"; mensaje: string }
-  | { clave: string; tipo: "listo"; filas: FilaResumen[]; noEncontrados: NoEncontrado[] };
+  | { clave: string; tipo: "listo"; filas: FilaResumen[]; noEncontrados: NoEncontrado[]; anulados: Registro[] };
 
 // Resumen y Excel de una jornada: suma lo que vale (ronda actual de cada zona, sin
 // anulados). Al exportar una jornada en revisión, queda marcada como exportada.
@@ -63,6 +63,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const sinEnviar = useSincronizacion().pendientes.filter((p) => p.sucursal_id === sucursal.id).length;
   const [exportando, setExportando] = useState(false);
   const [soloDiferencias, setSoloDiferencias] = useState(false);
+  const [verAnulados, setVerAnulados] = useState(false);
   const [armandoReporte, setArmandoReporte] = useState(false);
   const [sinContar, setSinContar] = useState<{ jornada: number; lista: Awaited<ReturnType<typeof obtenerSinContar>> } | null>(null);
 
@@ -90,8 +91,13 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   useEffect(() => {
     if (jornadaId === undefined) return;
     let vigente = true;
-    Promise.all([obtenerResumen(jornadaId), obtenerNoEncontrados(jornadaId)])
-      .then(([filas, noEncontrados]) => vigente && setRespuesta({ clave, tipo: "listo", filas, noEncontrados }))
+    Promise.all([
+      obtenerResumen(jornadaId),
+      obtenerNoEncontrados(jornadaId),
+      obtenerRegistros({ jornadaId }, { anulados: "solo" }),
+    ])
+      .then(([filas, noEncontrados, anulados]) =>
+        vigente && setRespuesta({ clave, tipo: "listo", filas, noEncontrados, anulados }))
       .catch((e) => vigente && setRespuesta({ clave, tipo: "error", mensaje: mensaje(e) }));
     return () => {
       vigente = false;
@@ -103,6 +109,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const grandes = filas.filter(diferenciaGrande);
   const visibles = soloDiferencias ? grandes : filas;
   const noEncontrados = estado.tipo === "listo" ? estado.noEncontrados : [];
+  const anulados = estado.tipo === "listo" ? estado.anulados : [];
   const totalConteos = filas.reduce((s, f) => s + f.conteos, 0);
   const codigos = codigosStartsoft(sucursal);
   const incompletos = filas.filter(faltanDatos).length;
@@ -229,7 +236,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
             {estado.mensaje}{" "}
             <button type="button" className="enlace" onClick={() => setRecarga((n) => n + 1)}>Reintentar</button>
           </div>
-        ) : filas.length === 0 && noEncontrados.length === 0 ? (
+        ) : filas.length === 0 && noEncontrados.length === 0 && anulados.length === 0 ? (
           <p className="vacio">Todavía no hay conteos en esta jornada.</p>
         ) : (
           <>
@@ -403,6 +410,47 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                     </li>
                   ))}
                 </ul>
+              </section>
+            )}
+
+            {anulados.length > 0 && (
+              <section className="seccion">
+                <h2 className="seccion-titulo">Anulados ({anulados.length})</h2>
+                <p className="detalle">
+                  Historial: lo anulado no suma ni va al Excel, pero queda registrado quién lo cargó y quién lo anuló.
+                </p>
+                {!verAnulados ? (
+                  <button type="button" className="enlace" onClick={() => setVerAnulados(true)}>
+                    Ver el historial de anulados
+                  </button>
+                ) : (
+                  <ul className="lista">
+                    {anulados.map((r) => (
+                      <li key={`${r.tipo}-${r.id}`} className="item item-anulado">
+                        <div className="item-texto">
+                          <p className="item-nombre">
+                            {r.tipo === "no_encontrado" && <span className="etiqueta-tipo">No encontrado</span>}
+                            {r.nombre}
+                          </p>
+                          <p className="item-detalle">
+                            {r.codigo && <><span className="codigo">{r.codigo}</span>{" · "}</>}
+                            {r.zona && <>{r.zona} · </>}
+                            cargó {r.usuario ?? "sin usuario"} {horaLocal(r.creado_en)}
+                          </p>
+                          <p className="item-detalle">
+                            Anuló {r.anulado_por ?? "?"} {r.anulado_en && horaLocal(r.anulado_en)}
+                          </p>
+                        </div>
+                        <div className="item-derecha">
+                          <p className="item-cantidad">
+                            {formatoNumero.format(r.cantidad)}
+                            {r.unidad && <span className="item-unidad"> {r.unidad}</span>}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </section>
             )}
           </>
