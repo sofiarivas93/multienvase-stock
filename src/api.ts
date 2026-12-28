@@ -13,7 +13,9 @@ export type Producto = {
   nombre: string;
   unidad: string | null;
   categoria: string | null;
-  // Para el Excel de ajuste; vienen de la exportación de productos de Startsoft.
+  codigo_barras?: string | null;
+  // Para el Excel de ajuste; vienen de la exportación de productos de Startsoft
+  // (el costo, corregido por administración si hizo falta).
   impuesto?: number | null;
   costo?: number | null;
   precio_venta?: number | null;
@@ -95,6 +97,9 @@ export function obtenerProducto(codigo: string): Promise<Producto> {
 export type FilaResumen = Producto & {
   cantidad: number;
   conteos: number;
+  zonas: number; // en cuántas zonas se contó
+  costo_corregido: number; // 1 si el costo lo corrigió administración
+  sistema: number | null; // existencia en Startsoft, si se subió
   ultimo: string; // UTC, "YYYY-MM-DD HH:MM:SS"
 };
 
@@ -104,12 +109,15 @@ function rango(sucursalId: number, desde: Date, hasta: Date): URLSearchParams {
   return new URLSearchParams({ sucursal_id: String(sucursalId), desde: utc(desde), hasta: utc(hasta) });
 }
 
-export function obtenerResumen(sucursalId: number, desde: Date, hasta: Date): Promise<FilaResumen[]> {
-  return pedir(`/api/resumen?${rango(sucursalId, desde, hasta)}`);
+// Lo que vale en una jornada: la ronda actual de cada zona, sin anulados.
+export function obtenerResumen(jornadaId: number): Promise<FilaResumen[]> {
+  return pedir(`/api/resumen?jornada_id=${jornadaId}`);
 }
 
 export function guardarConteo(datos: {
   sucursal_id: number;
+  jornada_id?: number;
+  zona_id?: number;
   producto_codigo: string;
   cantidad: number;
   uuid?: string;
@@ -123,6 +131,8 @@ export function guardarConteo(datos: {
 export function guardarNoEncontrado(datos: {
   uuid: string;
   sucursal_id: number;
+  jornada_id?: number;
+  zona_id?: number;
   codigo: string | null;
   descripcion: string;
   cantidad: number;
@@ -133,13 +143,234 @@ export function guardarNoEncontrado(datos: {
 
 export type NoEncontrado = {
   id: number;
+  uuid: string;
   codigo: string | null;
   descripcion: string;
   cantidad: number;
   creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
   usuario: string | null;
+  zona: string | null;
 };
 
-export function obtenerNoEncontrados(sucursalId: number, desde: Date, hasta: Date): Promise<NoEncontrado[]> {
-  return pedir(`/api/no-encontrados?${rango(sucursalId, desde, hasta)}`);
+export function obtenerNoEncontrados(jornadaId: number): Promise<NoEncontrado[]> {
+  return pedir(`/api/no-encontrados?jornada_id=${jornadaId}`);
+}
+
+// Conteos y no encontrados uno por uno (para "Lo contado" y la revisión de un producto).
+export type Registro = {
+  tipo: "conteo" | "no_encontrado";
+  id: number;
+  uuid: string | null; // null en conteos muy viejos: esos no se pueden anular desde la app
+  codigo: string | null;
+  nombre: string; // nombre del producto o, en un no encontrado, la descripción
+  unidad: string | null;
+  cantidad: number;
+  creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
+  usuario_id: number | null;
+  usuario: string | null;
+  zona: string | null;
+};
+
+// Por rango de fechas de una sucursal ("Lo contado") o por jornada (revisión).
+export function obtenerRegistros(
+  ambito: { sucursalId: number; desde: Date; hasta: Date } | { jornadaId: number },
+  opciones: { soloMios?: boolean; productoCodigo?: string } = {},
+): Promise<Registro[]> {
+  const q =
+    "jornadaId" in ambito
+      ? new URLSearchParams({ jornada_id: String(ambito.jornadaId) })
+      : rango(ambito.sucursalId, ambito.desde, ambito.hasta);
+  if (opciones.soloMios) q.set("solo_mios", "1");
+  if (opciones.productoCodigo) q.set("producto_codigo", opciones.productoCodigo);
+  return pedir(`/api/registros?${q}`);
+}
+
+export function anularEnServidor(tipo: "conteo" | "no_encontrado", uuid: string): Promise<unknown> {
+  const ruta = tipo === "conteo" ? "conteos" : "no-encontrados";
+  return pedir(`/api/${ruta}/${encodeURIComponent(uuid)}`, { method: "DELETE" });
+}
+
+// Zonas y jornadas
+
+export type EstadoJornada = "abierta" | "en_revision" | "exportada";
+
+export type Jornada = {
+  id: number;
+  sucursal_id: number;
+  nombre: string;
+  estado: EstadoJornada;
+  creada_en: string; // UTC
+  cerrada_en: string | null; // UTC, cuándo pasó a revisión
+  exportada_en: string | null;
+};
+
+export type ZonaDeJornada = {
+  zona_id: number;
+  nombre: string;
+  usuario_id: number | null; // responsable asignado
+  usuario: string | null;
+  ronda: number;
+  ronda_desde: string;
+  cerrada_en: string | null;
+};
+
+export function obtenerJornadaActiva(sucursalId: number): Promise<{ jornada: Jornada | null; zonas: ZonaDeJornada[] }> {
+  return pedir(`/api/jornada-activa?sucursal_id=${sucursalId}`);
+}
+
+export type AccionZona = "cerrar" | "reabrir" | "recontar" | "asignar";
+
+export function accionZona(jornadaId: number, zonaId: number, accion: AccionZona, usuarioId?: number | null) {
+  return pedir(
+    `/api/jornadas/${jornadaId}/zonas/${zonaId}/${accion}`,
+    accion === "asignar" ? json({ usuario_id: usuarioId ?? null }) : { method: "POST" },
+  );
+}
+
+export type Zona = { id: number; nombre: string };
+
+export function obtenerZonas(sucursalId: number): Promise<Zona[]> {
+  return pedir(`/api/zonas?sucursal_id=${sucursalId}`);
+}
+
+export function crearZona(sucursalId: number, nombre: string): Promise<Zona> {
+  return pedir("/api/zonas", json({ sucursal_id: sucursalId, nombre }));
+}
+
+export function bajaZona(id: number): Promise<unknown> {
+  return pedir(`/api/zonas/${id}`, { method: "DELETE" });
+}
+
+export function obtenerJornadas(sucursalId: number): Promise<Jornada[]> {
+  return pedir(`/api/jornadas?sucursal_id=${sucursalId}`);
+}
+
+export function crearJornada(datos: {
+  sucursal_id: number;
+  nombre: string;
+  zonas: { zona_id: number; usuario_id: number | null }[];
+}): Promise<Jornada> {
+  return pedir("/api/jornadas", json(datos));
+}
+
+export function agregarZonaAJornada(jornadaId: number, zonaId: number, usuarioId: number | null): Promise<unknown> {
+  return pedir(`/api/jornadas/${jornadaId}/zonas`, json({ zona_id: zonaId, usuario_id: usuarioId }));
+}
+
+export function cambiarEstadoJornada(jornadaId: number, estado: EstadoJornada): Promise<Jornada> {
+  return pedir(`/api/jornadas/${jornadaId}/estado`, json({ estado }));
+}
+
+export type ZonaTablero = ZonaDeJornada & {
+  conteos: number;
+  productos: number;
+  personas: string[];
+  ultimo: string | null;
+};
+
+export function obtenerTablero(jornadaId: number): Promise<{ jornada: Jornada; zonas: ZonaTablero[]; no_encontrados: number }> {
+  return pedir(`/api/jornadas/${jornadaId}/tablero`);
+}
+
+// Usuarios (administración)
+
+export type UsuarioAdmin = Usuario & {
+  activo: number; // 1 activo, 0 dado de baja
+  bloqueado_hasta?: string | null; // UTC, si está bloqueado por PIN incorrecto
+};
+
+export function obtenerUsuarios(todos = false): Promise<UsuarioAdmin[]> {
+  return pedir(`/api/usuarios${todos ? "?todos=1" : ""}`);
+}
+
+export function crearUsuario(datos: {
+  usuario: string;
+  nombre: string;
+  pin: string;
+  rol: "empleado" | "admin";
+  sucursal_id: number | null;
+}): Promise<UsuarioAdmin> {
+  return pedir("/api/usuarios", json(datos));
+}
+
+export function editarUsuario(
+  id: number,
+  cambios: Partial<{ nombre: string; pin: string; rol: "empleado" | "admin"; sucursal_id: number | null; activo: boolean; desbloquear: boolean }>,
+): Promise<UsuarioAdmin> {
+  return pedir(`/api/usuarios/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(cambios),
+  });
+}
+
+// Catálogo y existencias de Startsoft (administración)
+
+export type ProductoImportado = {
+  codigo: string;
+  nombre: string;
+  unidad: string | null;
+  categoria: string | null;
+  codigo_barras: string | null;
+  impuesto: number | null;
+  costo: number | null;
+  precio: number | null;
+};
+
+export function importarProductosLote(productos: ProductoImportado[]): Promise<{ procesados: number }> {
+  return pedir("/api/productos/importar", json({ productos }));
+}
+
+export function obtenerEstadoCatalogo(): Promise<{ productos: number; con_barras: number; sin_costo: number }> {
+  return pedir("/api/catalogo/estado");
+}
+
+export function subirExistenciasLote(
+  sucursalId: number,
+  filas: { codigo: string; cantidad: number }[],
+  reemplazar: boolean,
+): Promise<{ procesadas: number }> {
+  return pedir("/api/existencias", json({ sucursal_id: sucursalId, filas, reemplazar }));
+}
+
+export function obtenerEstadoExistencias(
+  sucursalId: number,
+): Promise<{ productos: number; actualizado_en: string | null; desconocidos: number | null }> {
+  return pedir(`/api/existencias/estado?sucursal_id=${sucursalId}`);
+}
+
+// Costos
+
+export type CostoProducto = {
+  codigo: string;
+  nombre: string;
+  unidad: string | null;
+  costo_startsoft: number | null;
+  costo_corregido: number | null;
+  costo_corregido_en: string | null;
+  corregido_por: string | null;
+  precio_venta: number | null;
+};
+
+export function obtenerCostos(filtro: { jornadaId: number; soloFaltantes?: boolean } | { q: string }): Promise<CostoProducto[]> {
+  const q =
+    "q" in filtro
+      ? new URLSearchParams({ q: filtro.q })
+      : new URLSearchParams({ jornada_id: String(filtro.jornadaId), ...(filtro.soloFaltantes ? { solo_faltantes: "1" } : {}) });
+  return pedir(`/api/costos?${q}`);
+}
+
+export function corregirCosto(codigo: string, costo: number | null): Promise<unknown> {
+  return pedir(`/api/productos/${encodeURIComponent(codigo)}/costo`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ costo }),
+  });
+}
+
+// Con stock en Startsoft y sin contar en la jornada.
+export function obtenerSinContar(
+  jornadaId: number,
+): Promise<{ codigo: string; nombre: string; unidad: string | null; sistema: number }[]> {
+  return pedir(`/api/jornadas/${jornadaId}/sin-contar`);
 }

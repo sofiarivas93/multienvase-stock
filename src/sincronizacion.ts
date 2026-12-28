@@ -3,7 +3,7 @@
 // Si no hay conexión, queda pendiente y se reintenta al volver la señal,
 // al abrir la app y cada 30 segundos mientras haya pendientes.
 import { useSyncExternalStore } from "react";
-import { ErrorApi, guardarConteo, guardarNoEncontrado, obtenerCatalogo, type Producto } from "./api";
+import { anularEnServidor, ErrorApi, guardarConteo, guardarNoEncontrado, obtenerCatalogo, type Producto } from "./api";
 import {
   borrarPendiente,
   contarCatalogo,
@@ -69,11 +69,20 @@ export function sePuedeEnviar(p: Pendiente): boolean {
   return !p.error && usuario !== null && (p.usuario_id === undefined || p.usuario_id === usuario.id);
 }
 
+export function esAnulacion(p: Pendiente): boolean {
+  return p.tipo === "anular_conteo" || p.tipo === "anular_no_encontrado";
+}
+
 function enviar(p: Pendiente): Promise<unknown> {
+  if (esAnulacion(p)) {
+    return anularEnServidor(p.tipo === "anular_conteo" ? "conteo" : "no_encontrado", p.objetivo ?? "");
+  }
   if (p.tipo === "no_encontrado") {
     return guardarNoEncontrado({
       uuid: p.uuid,
       sucursal_id: p.sucursal_id,
+      jornada_id: p.jornada_id,
+      zona_id: p.zona_id,
       codigo: p.producto_codigo || null,
       descripcion: p.producto_nombre,
       cantidad: p.cantidad,
@@ -83,6 +92,8 @@ function enviar(p: Pendiente): Promise<unknown> {
   return guardarConteo({
     uuid: p.uuid,
     sucursal_id: p.sucursal_id,
+    jornada_id: p.jornada_id,
+    zona_id: p.zona_id,
     producto_codigo: p.producto_codigo,
     cantidad: p.cantidad,
     creado_en: p.creado_en,
@@ -93,7 +104,12 @@ async function enviarPendientes() {
   for (const p of await listarPendientes()) {
     if (!sePuedeEnviar(p)) continue;
     try {
-      await enviar(p);
+      try {
+        await enviar(p);
+      } catch (e) {
+        // Anular algo que nunca llegó al servidor (se descartó antes de enviarse): ya está.
+        if (!(esAnulacion(p) && e instanceof ErrorApi && e.status === 404)) throw e;
+      }
       await borrarPendiente(p.uuid);
       emitir({ enLinea: true });
     } catch (e) {
@@ -138,8 +154,10 @@ function autor(): Pick<Pendiente, "usuario_id" | "usuario_nombre"> {
   return u ? { usuario_id: u.id, usuario_nombre: u.nombre } : {};
 }
 
-export function registrarConteo(datos: {
-  sucursal_id: number;
+// Dónde se cuenta: sucursal, jornada y zona.
+export type Lugar = { sucursal_id: number; jornada_id: number; zona_id: number; zona_nombre: string };
+
+export function registrarConteo(datos: Lugar & {
   producto: Producto;
   cantidad: number;
 }): Promise<{ uuid: string }> {
@@ -147,6 +165,9 @@ export function registrarConteo(datos: {
     uuid: crypto.randomUUID(),
     tipo: "conteo",
     sucursal_id: datos.sucursal_id,
+    jornada_id: datos.jornada_id,
+    zona_id: datos.zona_id,
+    zona_nombre: datos.zona_nombre,
     producto_codigo: datos.producto.codigo,
     producto_nombre: datos.producto.nombre,
     unidad: datos.producto.unidad,
@@ -156,8 +177,7 @@ export function registrarConteo(datos: {
   });
 }
 
-export function registrarNoEncontrado(datos: {
-  sucursal_id: number;
+export function registrarNoEncontrado(datos: Lugar & {
   codigo: string;
   descripcion: string;
   cantidad: number;
@@ -166,10 +186,46 @@ export function registrarNoEncontrado(datos: {
     uuid: crypto.randomUUID(),
     tipo: "no_encontrado",
     sucursal_id: datos.sucursal_id,
+    jornada_id: datos.jornada_id,
+    zona_id: datos.zona_id,
+    zona_nombre: datos.zona_nombre,
     producto_codigo: datos.codigo.trim(),
     producto_nombre: datos.descripcion.trim(),
     unidad: null,
     cantidad: datos.cantidad,
+    creado_en: utcAhora(),
+    ...autor(),
+  });
+}
+
+// Anula un conteo o un no encontrado. Si todavía estaba en el celular sin enviar, se
+// descarta ahí; si ya pudo llegar al servidor, se encola la anulación (funciona sin
+// conexión y se envía como cualquier pendiente).
+export async function anularRegistro(r: {
+  tipo: "conteo" | "no_encontrado";
+  uuid: string;
+  sucursal_id: number;
+  codigo: string | null;
+  nombre: string;
+  unidad: string | null;
+  cantidad: number;
+}): Promise<void> {
+  const local = (await listarPendientes()).find((p) => p.uuid === r.uuid);
+  if (local) await borrarPendiente(r.uuid);
+  // Si había un envío en curso, ese registro pudo haber llegado justo: se anula igual.
+  if (local && !estado.enviando) {
+    await recargarPendientes();
+    return;
+  }
+  await registrar({
+    uuid: crypto.randomUUID(),
+    tipo: r.tipo === "conteo" ? "anular_conteo" : "anular_no_encontrado",
+    objetivo: r.uuid,
+    sucursal_id: r.sucursal_id,
+    producto_codigo: r.codigo ?? "",
+    producto_nombre: r.nombre,
+    unidad: r.unidad,
+    cantidad: r.cantidad,
     creado_en: utcAhora(),
     ...autor(),
   });

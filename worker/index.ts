@@ -1,79 +1,16 @@
 import { aleatorioHex, hashPin, iguales, PIN_VALIDO, sha256 } from "./pin";
-
-type Producto = {
-  codigo: string;
-  nombre: string;
-  unidad: string | null;
-  categoria: string | null;
-  impuesto: number | null;
-  costo: number | null;
-  precio_venta: number | null;
-};
-
-const COLUMNAS_PRODUCTO = "codigo, nombre, unidad, categoria, impuesto, costo, precio_venta";
-
-type Usuario = {
-  id: number;
-  usuario: string;
-  nombre: string;
-  rol: "empleado" | "admin";
-  sucursal_id: number | null;
-};
-
-const COLUMNAS_USUARIO = "id, usuario, nombre, rol, sucursal_id";
-
-const DIAS_SESION = 30;
-const INTENTOS_PERMITIDOS = 5;
-const MINUTOS_BLOQUEO = 15;
-
-const FECHA_HORA = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Fecha y hora UTC en el formato de las columnas creado_en ("YYYY-MM-DD HH:MM:SS").
-function utc(d: Date): string {
-  return d.toISOString().slice(0, 19).replace("T", " ");
-}
-
-function error(mensaje: string, status: number): Response {
-  return Response.json({ error: mensaje }, { status });
-}
-
-function esNumero(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v);
-}
-
-async function leerJson(request: Request): Promise<Record<string, unknown> | Response> {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return error("El cuerpo no es JSON válido.", 400);
-  }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return error("El cuerpo debe ser un objeto JSON.", 400);
-  }
-  return body as Record<string, unknown>;
-}
-
-// Un registro cargado sin conexión trae la hora en que se hizo. Si el reloj del
-// celular está adelantado, se usa la hora del servidor (null).
-function validarCreadoEn(v: unknown): string | null | { error: string } {
-  if (v === undefined || v === null) return null;
-  if (typeof v !== "string" || !FECHA_HORA.test(v) || isNaN(Date.parse(`${v.replace(" ", "T")}Z`))) {
-    return { error: "creado_en debe tener formato YYYY-MM-DD HH:MM:SS (UTC)." };
-  }
-  return v > utc(new Date(Date.now() + 5 * 60_000)) ? null : v;
-}
-
-function validarUuid(v: unknown, obligatorio: boolean): string | null | { error: string } {
-  if (v === undefined || v === null) return obligatorio ? { error: "uuid es obligatorio." } : null;
-  if (typeof v !== "string" || !UUID.test(v)) return { error: "uuid debe ser un UUID." };
-  return v.toLowerCase();
-}
-
-function esError(v: unknown): v is { error: string } {
-  return typeof v === "object" && v !== null && "error" in v;
-}
+import {
+  type Producto, COLUMNAS_PRODUCTO, type Usuario, COLUMNAS_USUARIO, DIAS_SESION, INTENTOS_PERMITIDOS, MINUTOS_BLOQUEO,
+  FECHA_HORA, utc, error, esNumero, leerJson, validarCreadoEn, validarUuid, esError, soloAdmin, idEntero,
+} from "./comun";
+import {
+  accionZona, agregarZona, bajaZona, buscarJornada, cambiarEstado, crearJornada, crearZona, jornadaActiva,
+  listarJornadas, listarZonas, tablero, ubicarRegistro,
+} from "./jornadas";
+import { crearUsuario, editarUsuario, listarUsuarios } from "./usuarios";
+import {
+  corregirCosto, estadoExistencias, estadoProductos, importarProductos, listarCostos, sinContar, subirExistencias,
+} from "./productos";
 
 // Sesión
 
@@ -159,9 +96,12 @@ async function cerrarSesion(request: Request, env: Env): Promise<Response> {
 
 // Productos y conteos
 
+// Por código de Startsoft o, si no hay, por código de barras.
 function buscarProducto(env: Env, codigo: string): Promise<Producto | null> {
-  return env.DB.prepare(`SELECT ${COLUMNAS_PRODUCTO} FROM productos WHERE codigo = ?`)
-    .bind(codigo)
+  return env.DB.prepare(
+    `SELECT ${COLUMNAS_PRODUCTO} FROM productos WHERE codigo = ? OR codigo_barras = ? ORDER BY codigo = ? DESC LIMIT 1`
+  )
+    .bind(codigo, codigo, codigo)
     .first<Producto>();
 }
 
@@ -191,25 +131,36 @@ async function crearConteo(request: Request, env: Env, usuario: Usuario): Promis
   const creadoEn = validarCreadoEn(b.creado_en);
   if (esError(creadoEn)) return error(creadoEn.error, 400);
 
+  const COLUMNAS =
+    "id, uuid, sucursal_id, jornada_id, zona_id, ronda, producto_codigo, cantidad, costo, usuario_id, usuario, creado_en";
+
+  // Un reenvío (uuid ya guardado) se contesta con lo guardado, aunque la zona ya se
+  // haya cerrado después: el conteo había llegado a tiempo.
+  if (uuid) {
+    const existente = await env.DB.prepare(`SELECT ${COLUMNAS} FROM conteos WHERE uuid = ?`).bind(uuid).first();
+    if (existente) return Response.json(existente, { status: 200 });
+  }
+
   const codigo = b.producto_codigo.trim();
   const [haySucursal, producto] = await Promise.all([existeSucursal(env, b.sucursal_id), buscarProducto(env, codigo)]);
   if (!haySucursal) return error(`No existe la sucursal ${b.sucursal_id}.`, 400);
   if (!producto) return error(`No existe el producto con código ${codigo}.`, 400);
-
-  const COLUMNAS = "id, uuid, sucursal_id, producto_codigo, cantidad, costo, usuario_id, usuario, creado_en";
+  const lugar = await ubicarRegistro(env, b.sucursal_id as number, b.jornada_id, b.zona_id, creadoEn);
+  if (lugar instanceof Response) return lugar;
 
   // Quién contó sale de la sesión, no de lo que mande el celular.
-  // Con uuid repetido (un reenvío) no se inserta nada y se devuelve el conteo ya guardado.
   const creado = await env.DB.prepare(
-    `INSERT INTO conteos (sucursal_id, producto_codigo, cantidad, costo, usuario_id, usuario, uuid, creado_en)
-     VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+    `INSERT INTO conteos (sucursal_id, jornada_id, zona_id, ronda, producto_codigo, cantidad, costo, usuario_id, usuario, uuid, creado_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
      ON CONFLICT(uuid) DO NOTHING
      RETURNING ${COLUMNAS}`
   )
-    .bind(b.sucursal_id, codigo, b.cantidad, b.costo ?? null, usuario.id, usuario.nombre, uuid, creadoEn)
+    .bind(
+      b.sucursal_id, lugar.jornada_id, lugar.zona_id, lugar.ronda, producto.codigo, b.cantidad, b.costo ?? null,
+      usuario.id, usuario.nombre, uuid, creadoEn,
+    )
     .first();
   if (creado) return Response.json(creado, { status: 201 });
-
   const existente = await env.DB.prepare(`SELECT ${COLUMNAS} FROM conteos WHERE uuid = ?`).bind(uuid).first();
   return Response.json(existente, { status: 200 });
 }
@@ -235,21 +186,85 @@ async function crearNoEncontrado(request: Request, env: Env, usuario: Usuario): 
   }
   const creadoEn = validarCreadoEn(b.creado_en);
   if (esError(creadoEn)) return error(creadoEn.error, 400);
+  if (await env.DB.prepare("SELECT id FROM no_encontrados WHERE uuid = ?").bind(uuid).first()) {
+    return Response.json({ uuid }, { status: 200 }); // reenvío
+  }
   if (!(await existeSucursal(env, b.sucursal_id))) return error(`No existe la sucursal ${b.sucursal_id}.`, 400);
+  const lugar = await ubicarRegistro(env, b.sucursal_id as number, b.jornada_id, b.zona_id, creadoEn);
+  if (lugar instanceof Response) return lugar;
 
   const codigo = typeof b.codigo === "string" && b.codigo.trim() !== "" ? b.codigo.trim().slice(0, 100) : null;
   await env.DB.prepare(
-    `INSERT INTO no_encontrados (uuid, sucursal_id, usuario_id, codigo, descripcion, cantidad, creado_en)
-     VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+    `INSERT INTO no_encontrados (uuid, sucursal_id, jornada_id, zona_id, ronda, usuario_id, codigo, descripcion, cantidad, creado_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
      ON CONFLICT(uuid) DO NOTHING`
   )
-    .bind(uuid, b.sucursal_id, usuario.id, codigo, b.descripcion.trim(), b.cantidad, creadoEn)
+    .bind(
+      uuid, b.sucursal_id, lugar.jornada_id, lugar.zona_id, lugar.ronda, usuario.id, codigo, b.descripcion.trim(),
+      b.cantidad, creadoEn,
+    )
     .run();
   return Response.json({ uuid }, { status: 201 });
 }
 
-// Consultas de administración: sucursal y rango [desde, hasta) en UTC, igual que
-// creado_en, así el cliente decide qué es "un día" según su zona horaria.
+
+// Lo que vale de una jornada: registros sin anular de la ronda actual de su zona.
+const VIGENTE = (t: string) =>
+  `JOIN jornada_zonas jz ON jz.jornada_id = ${t}.jornada_id AND jz.zona_id = ${t}.zona_id AND jz.ronda = ${t}.ronda`;
+
+async function leerJornada(url: URL, env: Env) {
+  const id = idEntero(url.searchParams.get("jornada_id"));
+  if (!id) return error("jornada_id es obligatorio y debe ser un número entero.", 400);
+  return (await buscarJornada(env, id)) ?? error("No existe esa jornada.", 404);
+}
+
+// Suma lo contado de cada producto en una jornada (para el resumen y el Excel).
+async function resumen(url: URL, env: Env): Promise<Response> {
+  const jornada = await leerJornada(url, env);
+  if (jornada instanceof Response) return jornada;
+
+  const { results } = await env.DB.prepare(
+    `SELECT p.codigo, p.nombre, p.unidad, p.categoria, p.impuesto, p.precio_venta,
+            COALESCE(p.costo_corregido, p.costo) AS costo,
+            p.costo_corregido IS NOT NULL AS costo_corregido,
+            ROUND(SUM(c.cantidad), 3) AS cantidad,
+            COUNT(*) AS conteos,
+            COUNT(DISTINCT c.zona_id) AS zonas,
+            MAX(c.creado_en) AS ultimo,
+            e.cantidad AS sistema
+       FROM conteos c
+       ${VIGENTE("c")}
+       JOIN productos p ON p.codigo = c.producto_codigo
+       LEFT JOIN existencias e ON e.sucursal_id = ? AND e.producto_codigo = p.codigo
+      WHERE c.jornada_id = ? AND c.anulado_en IS NULL
+      GROUP BY p.codigo
+      ORDER BY p.nombre COLLATE NOCASE`
+  )
+    .bind(jornada.sucursal_id, jornada.id)
+    .all();
+  return Response.json(results);
+}
+
+async function listarNoEncontrados(url: URL, env: Env): Promise<Response> {
+  const jornada = await leerJornada(url, env);
+  if (jornada instanceof Response) return jornada;
+
+  const { results } = await env.DB.prepare(
+    `SELECT n.id, n.uuid, n.codigo, n.descripcion, n.cantidad, n.creado_en, u.nombre AS usuario, z.nombre AS zona
+       FROM no_encontrados n
+       ${VIGENTE("n")}
+       LEFT JOIN usuarios u ON u.id = n.usuario_id
+       LEFT JOIN zonas z ON z.id = n.zona_id
+      WHERE n.jornada_id = ? AND n.anulado_en IS NULL
+      ORDER BY n.creado_en`
+  )
+    .bind(jornada.id)
+    .all();
+  return Response.json(results);
+}
+
+// Sucursal y rango [desde, hasta) en UTC, igual que creado_en, así el cliente decide
+// qué es "un día" según su zona horaria.
 async function leerRango(url: URL, env: Env): Promise<{ sucursalId: number; desde: string; hasta: string } | Response> {
   const sucursalId = Number(url.searchParams.get("sucursal_id"));
   const desde = url.searchParams.get("desde") ?? "";
@@ -266,41 +281,94 @@ async function leerRango(url: URL, env: Env): Promise<{ sucursalId: number; desd
   return { sucursalId, desde, hasta };
 }
 
-// Suma los conteos de cada producto de una sucursal en el rango.
-async function resumen(url: URL, env: Env): Promise<Response> {
-  const rango = await leerRango(url, env);
-  if (rango instanceof Response) return rango;
+// Conteos y no encontrados uno por uno (sin anular), del más nuevo al más viejo.
+// Con jornada_id: lo que vale en esa jornada (ronda actual de cada zona); si no, un
+// rango de fechas de una sucursal. Un empleado solo ve lo suyo; administración ve lo
+// de todos, o solo lo suyo con solo_mios=1. Con producto_codigo, solo los conteos de
+// ese producto.
+async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Response> {
+  const soloMios = usuario.rol !== "admin" || url.searchParams.get("solo_mios") === "1";
+  const producto = url.searchParams.get("producto_codigo")?.trim() || null;
 
-  const { results } = await env.DB.prepare(
-    `SELECT p.codigo, p.nombre, p.unidad, p.categoria, p.impuesto, p.costo, p.precio_venta,
-            ROUND(SUM(c.cantidad), 3) AS cantidad,
-            COUNT(*) AS conteos,
-            MAX(c.creado_en) AS ultimo
+  let ambito: (t: string) => { join: string; where: string; params: unknown[] };
+  if (url.searchParams.has("jornada_id")) {
+    const jornada = await leerJornada(url, env);
+    if (jornada instanceof Response) return jornada;
+    ambito = (t) => ({ join: VIGENTE(t), where: `${t}.jornada_id = ?`, params: [jornada.id] });
+  } else {
+    const rango = await leerRango(url, env);
+    if (rango instanceof Response) return rango;
+    // Lo reemplazado por un reconteo (ronda anterior de su zona) no se muestra.
+    ambito = (t) => ({
+      join: `LEFT JOIN jornada_zonas jz ON jz.jornada_id = ${t}.jornada_id AND jz.zona_id = ${t}.zona_id`,
+      where: `${t}.sucursal_id = ? AND ${t}.creado_en >= ? AND ${t}.creado_en < ? AND (${t}.jornada_id IS NULL OR ${t}.ronda = jz.ronda)`,
+      params: [rango.sucursalId, rango.desde, rango.hasta],
+    });
+  }
+  const parte = (t: string, extra: string, extraParams: unknown[]) => {
+    const a = ambito(t);
+    return {
+      join: a.join,
+      where: `${a.where} AND ${t}.anulado_en IS NULL${soloMios ? ` AND ${t}.usuario_id = ?` : ""}${extra}`,
+      params: [...a.params, ...(soloMios ? [usuario.id] : []), ...extraParams],
+    };
+  };
+  const pc = parte("c", producto ? " AND c.producto_codigo = ?" : "", producto ? [producto] : []);
+  const pn = parte("n", "", []);
+
+  const conteos =
+    `SELECT 'conteo' AS tipo, c.id, c.uuid, c.producto_codigo AS codigo, p.nombre, p.unidad, c.cantidad,
+            c.creado_en, c.usuario_id, COALESCE(u.nombre, c.usuario) AS usuario, z.nombre AS zona
        FROM conteos c
+       ${pc.join}
        JOIN productos p ON p.codigo = c.producto_codigo
-      WHERE c.sucursal_id = ? AND c.creado_en >= ? AND c.creado_en < ?
-      GROUP BY p.codigo
-      ORDER BY p.nombre COLLATE NOCASE`
-  )
-    .bind(rango.sucursalId, rango.desde, rango.hasta)
-    .all();
+       LEFT JOIN usuarios u ON u.id = c.usuario_id
+       LEFT JOIN zonas z ON z.id = c.zona_id
+      WHERE ${pc.where}`;
+  const noEncontrados =
+    `SELECT 'no_encontrado' AS tipo, n.id, n.uuid, n.codigo, n.descripcion AS nombre, NULL AS unidad, n.cantidad,
+            n.creado_en, n.usuario_id, u.nombre AS usuario, z.nombre AS zona
+       FROM no_encontrados n
+       ${pn.join}
+       LEFT JOIN usuarios u ON u.id = n.usuario_id
+       LEFT JOIN zonas z ON z.id = n.zona_id
+      WHERE ${pn.where}`;
+
+  const orden = "ORDER BY creado_en DESC, id DESC";
+  const consulta = producto
+    ? env.DB.prepare(`SELECT * FROM (${conteos}) ${orden}`).bind(...pc.params)
+    : env.DB.prepare(`SELECT * FROM (${conteos} UNION ALL ${noEncontrados}) ${orden}`)
+      .bind(...pc.params, ...pn.params);
+  const { results } = await consulta.all();
   return Response.json(results);
 }
 
-async function listarNoEncontrados(url: URL, env: Env): Promise<Response> {
-  const rango = await leerRango(url, env);
-  if (rango instanceof Response) return rango;
-
-  const { results } = await env.DB.prepare(
-    `SELECT n.id, n.codigo, n.descripcion, n.cantidad, n.creado_en, u.nombre AS usuario
-       FROM no_encontrados n
-       LEFT JOIN usuarios u ON u.id = n.usuario_id
-      WHERE n.sucursal_id = ? AND n.creado_en >= ? AND n.creado_en < ?
-      ORDER BY n.creado_en`
+// Anula un conteo o un no encontrado por su uuid. Cada uno puede anular lo suyo;
+// administración, cualquiera. Anular dos veces no cambia nada.
+async function anular(tabla: "conteos" | "no_encontrados", clave: string, env: Env, usuario: Usuario): Promise<Response> {
+  const uuid = validarUuid(clave, true);
+  if (esError(uuid)) return error(uuid.error, 400);
+  const fila = await env.DB.prepare(
+    `SELECT t.id, t.usuario_id, t.anulado_en, j.estado AS estado_jornada
+       FROM ${tabla} t LEFT JOIN jornadas j ON j.id = t.jornada_id
+      WHERE t.uuid = ?`
   )
-    .bind(rango.sucursalId, rango.desde, rango.hasta)
-    .all();
-  return Response.json(results);
+    .bind(uuid)
+    .first<{ id: number; usuario_id: number | null; anulado_en: string | null; estado_jornada: string | null }>();
+  const que = tabla === "conteos" ? "el conteo" : "el registro de producto no encontrado";
+  if (!fila) return error(`No existe ${que} que querés anular.`, 404);
+  if (usuario.rol !== "admin" && fila.usuario_id !== usuario.id) {
+    return error(`Solo podés anular lo que cargaste vos. Pedí a administración que anule ${que}.`, 403);
+  }
+  if (fila.estado_jornada === "exportada" && !fila.anulado_en) {
+    return error("La jornada ya se exportó a Startsoft: no se puede anular.", 409);
+  }
+  if (!fila.anulado_en) {
+    await env.DB.prepare(`UPDATE ${tabla} SET anulado_en = datetime('now'), anulado_por = ? WHERE id = ? AND anulado_en IS NULL`)
+      .bind(usuario.id, fila.id)
+      .run();
+  }
+  return Response.json({ uuid, anulado: true });
 }
 
 export default {
@@ -315,7 +383,6 @@ export default {
     // Todo lo demás necesita una sesión.
     const usuario = await usuarioDeSesion(request, env);
     if (!usuario) return error("Tu sesión venció o no ingresaste. Entrá de nuevo con tu usuario y PIN.", 401);
-    const soloAdmin = () => error("Solo administración puede ver esto.", 403);
 
     if (pathname === "/api/sesion" && method === "GET") return Response.json(usuario);
 
@@ -349,6 +416,60 @@ export default {
 
     if (pathname === "/api/conteos" && method === "POST") return crearConteo(request, env, usuario);
     if (pathname === "/api/no-encontrados" && method === "POST") return crearNoEncontrado(request, env, usuario);
+
+    if (pathname === "/api/registros" && method === "GET") return listarRegistros(url, env, usuario);
+
+    const matchAnular = pathname.match(/^\/api\/(conteos|no-encontrados)\/([^/]+)$/);
+    if (matchAnular && method === "DELETE") {
+      return anular(matchAnular[1] === "conteos" ? "conteos" : "no_encontrados", matchAnular[2], env, usuario);
+    }
+
+    // Zonas y jornadas
+    if (pathname === "/api/jornada-activa" && method === "GET") return jornadaActiva(url, env);
+
+    const matchJornada = pathname.match(/^\/api\/jornadas\/(\d+)(\/.*)?$/);
+    if (matchJornada) {
+      const jornada = await buscarJornada(env, Number(matchJornada[1]));
+      if (!jornada) return error("No existe esa jornada.", 404);
+      const resto = matchJornada[2] ?? "";
+      const matchZona = resto.match(/^\/zonas\/(\d+)\/(cerrar|reabrir|recontar|asignar)$/);
+      if (matchZona && method === "POST") {
+        return accionZona(jornada, Number(matchZona[1]), matchZona[2], request, env, usuario);
+      }
+      if (usuario.rol !== "admin") return soloAdmin();
+      if (resto === "/tablero" && method === "GET") return tablero(jornada, env);
+      if (resto === "/sin-contar" && method === "GET") return sinContar(jornada.id, jornada.sucursal_id, env);
+      if (resto === "/estado" && method === "POST") return cambiarEstado(jornada, request, env);
+      if (resto === "/zonas" && method === "POST") return agregarZona(jornada, request, env);
+      return error("No encontrado", 404);
+    }
+
+    if (
+      usuario.rol !== "admin" &&
+      (/^\/api\/(zonas|jornadas|usuarios|costos|existencias|catalogo)(\/|$)/.test(pathname) ||
+        /^\/api\/productos\/(importar|[^/]+\/costo)$/.test(pathname))
+    ) {
+      return soloAdmin();
+    }
+    if (usuario.rol === "admin") {
+      if (pathname === "/api/zonas" && method === "GET") return listarZonas(url, env);
+      if (pathname === "/api/zonas" && method === "POST") return crearZona(request, env);
+      const matchBaja = pathname.match(/^\/api\/zonas\/(\d+)$/);
+      if (matchBaja && method === "DELETE") return bajaZona(Number(matchBaja[1]), env);
+      if (pathname === "/api/jornadas" && method === "GET") return listarJornadas(url, env);
+      if (pathname === "/api/jornadas" && method === "POST") return crearJornada(request, env, usuario);
+      if (pathname === "/api/productos/importar" && method === "POST") return importarProductos(request, env);
+      if (pathname === "/api/catalogo/estado" && method === "GET") return estadoProductos(env);
+      const matchCosto = pathname.match(/^\/api\/productos\/([^/]+)\/costo$/);
+      if (matchCosto && method === "PUT") return corregirCosto(decodeURIComponent(matchCosto[1]), request, env, usuario);
+      if (pathname === "/api/costos" && method === "GET") return listarCostos(url, env);
+      if (pathname === "/api/existencias" && method === "POST") return subirExistencias(request, env);
+      if (pathname === "/api/existencias/estado" && method === "GET") return estadoExistencias(url, env);
+      if (pathname === "/api/usuarios" && method === "GET") return listarUsuarios(url, env);
+      if (pathname === "/api/usuarios" && method === "POST") return crearUsuario(request, env);
+      const matchUsuario = pathname.match(/^\/api\/usuarios\/(\d+)$/);
+      if (matchUsuario && method === "PATCH") return editarUsuario(Number(matchUsuario[1]), request, env, usuario);
+    }
 
     if (pathname === "/api/resumen" && method === "GET") {
       return usuario.rol === "admin" ? resumen(url, env) : soloAdmin();

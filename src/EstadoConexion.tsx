@@ -55,7 +55,11 @@ export function EstadoConexion() {
         <div key={p.uuid} className="estado estado-error" role="alert">
           <span>
             <strong>No se pudo guardar</strong> {formatoNumero.format(p.cantidad)} {p.unidad ?? ""} ·{" "}
-            {p.tipo === "no_encontrado" ? `No encontrado: ${p.producto_nombre}` : p.producto_nombre}:{" "}
+            {p.tipo === "no_encontrado"
+              ? `No encontrado: ${p.producto_nombre}`
+              : p.tipo === "anular_conteo" || p.tipo === "anular_no_encontrado"
+                ? `Anular: ${p.producto_nombre}`
+                : p.producto_nombre}:{" "}
             {p.error}
           </span>
           <button type="button" className="enlace" onClick={() => void descartarPendiente(p.uuid)}>Descartar</button>

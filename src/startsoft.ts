@@ -16,9 +16,21 @@ export function codigosStartsoft(s: Sucursal) {
   };
 }
 
-// Productos sin impuesto, costo o precio de venta: esas celdas quedan vacías.
+// Productos sin impuesto, costo o precio de venta (o con costo 0): esas celdas quedan
+// vacías o en 0 en el Excel.
 export function faltanDatos(f: FilaResumen): boolean {
-  return f.impuesto == null || f.costo == null || f.precio_venta == null;
+  return f.impuesto == null || !f.costo || f.precio_venta == null;
+}
+
+// Diferencia entre lo contado y lo que dice Startsoft (null si no se subieron existencias).
+export function diferencia(f: FilaResumen): number | null {
+  return f.sistema == null ? null : Math.round((f.cantidad - f.sistema) * 1000) / 1000;
+}
+
+// Diferencia que conviene revisar: al menos 2 unidades y más del 10 % de lo que dice Startsoft.
+export function diferenciaGrande(f: FilaResumen): boolean {
+  const d = diferencia(f);
+  return d !== null && Math.abs(d) >= 2 && Math.abs(d) > 0.1 * Math.abs(f.sistema ?? 0);
 }
 
 // Los textos se escriben como texto en el Excel, así "01" no se convierte en 1.

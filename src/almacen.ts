@@ -6,8 +6,14 @@ import type { Producto } from "./api";
 export type Pendiente = {
   uuid: string;
   // Sin tipo: conteo (los guardados antes de que existieran los no encontrados).
-  tipo?: "conteo" | "no_encontrado";
+  // anular_*: anulación de un conteo o no encontrado cuyo uuid va en `objetivo`.
+  tipo?: "conteo" | "no_encontrado" | "anular_conteo" | "anular_no_encontrado";
+  objetivo?: string;
   sucursal_id: number;
+  // Jornada y zona donde se contó (los anteriores a las jornadas no tienen).
+  jornada_id?: number;
+  zona_id?: number;
+  zona_nombre?: string;
   // Conteo: código del catálogo. No encontrado: el código leído o tipeado ("" si no hay).
   producto_codigo: string;
   // Conteo: nombre del producto. No encontrado: la descripción que escribió el empleado.

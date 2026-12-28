@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { cerrarSesionServidor, obtenerSucursales, obtenerUsuarioActual, type Sucursal } from "./api";
 import { EstadoConexion } from "./EstadoConexion";
+import { PantallaContado } from "./PantallaContado";
+import { PantallaAdmin } from "./PantallaAdmin";
 import { PantallaConteo } from "./PantallaConteo";
 import { PantallaIngreso } from "./PantallaIngreso";
+import { PantallaJornada } from "./PantallaJornada";
+import { actualizarJornada } from "./jornada";
 import { PantallaResumen } from "./PantallaResumen";
 import { actualizarUsuario, olvidarSesion, useUsuario } from "./sesion";
 import { iniciarSincronizacion, sePuedeEnviar, useSincronizacion } from "./sincronizacion";
@@ -22,11 +26,14 @@ function sucursalesGuardadas(): Sucursal[] {
   }
 }
 
-type Vista = "contar" | "resumen";
+type Vista = "contar" | "contado" | "jornada" | "resumen" | "admin";
+const VISTAS_ADMIN: Vista[] = ["jornada", "resumen", "admin"];
 
-// La pantalla actual va en el hash (#resumen) para que el botón "atrás" del celular funcione.
+// La pantalla actual va en el hash (#contado, #jornada, #resumen) para que el botón
+// "atrás" del celular funcione.
 function vistaDelHash(): Vista {
-  return location.hash === "#resumen" ? "resumen" : "contar";
+  const h = location.hash.slice(1);
+  return h === "contado" || h === "jornada" || h === "resumen" || h === "admin" ? h : "contar";
 }
 
 export default function App() {
@@ -67,13 +74,29 @@ export default function App() {
     return () => window.removeEventListener("hashchange", alCambiar);
   }, []);
 
+  // Jornada de la sucursal elegida: al entrar, cada minuto y al volver la señal.
+  const sucursalActual = sucursalElegida ?? usuario?.sucursal_id ?? null;
+  useEffect(() => {
+    if (usuarioId === undefined || !sucursalActual) return;
+    const actualizar = () => void actualizarJornada(sucursalActual);
+    actualizar();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") actualizar();
+    }, 60_000);
+    window.addEventListener("online", actualizar);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("online", actualizar);
+    };
+  }, [usuarioId, sucursalActual]);
+
   if (!usuario) return <PantallaIngreso />;
 
   // Si todavía no eligió sucursal en este celular, se propone la habitual del usuario.
   const sucursalId = sucursalElegida ?? usuario.sucursal_id;
   const sucursal = sucursales.find((s) => s.id === sucursalId);
   const esAdmin = usuario.rol === "admin";
-  const vistaActual: Vista = esAdmin ? vista : "contar";
+  const vistaActual: Vista = VISTAS_ADMIN.includes(vista) && !esAdmin ? "contar" : vista;
 
   function elegirSucursal(id: number | null) {
     setSucursalElegida(id);
@@ -118,10 +141,25 @@ export default function App() {
         </label>
         {errorSucursales && <p className="aviso aviso-error">{errorSucursales}</p>}
         <EstadoConexion />
-        {sucursal && esAdmin && (
-          <nav className="pestanas">
+        {sucursal && (
+          <nav className={`pestanas${esAdmin ? " pestanas-admin" : ""}`}>
             <a href="#" className="pestana" aria-current={vistaActual === "contar" ? "page" : undefined}>Contar</a>
-            <a href="#resumen" className="pestana" aria-current={vistaActual === "resumen" ? "page" : undefined}>Resumen</a>
+            <a href="#contado" className="pestana" aria-current={vistaActual === "contado" ? "page" : undefined}>
+              Lo contado
+            </a>
+            {esAdmin && (
+              <>
+                <a href="#jornada" className="pestana" aria-current={vistaActual === "jornada" ? "page" : undefined}>
+                  Jornada
+                </a>
+                <a href="#resumen" className="pestana" aria-current={vistaActual === "resumen" ? "page" : undefined}>
+                  Resumen
+                </a>
+                <a href="#admin" className="pestana" aria-current={vistaActual === "admin" ? "page" : undefined}>
+                  Admin
+                </a>
+              </>
+            )}
           </nav>
         )}
       </header>
@@ -132,6 +170,12 @@ export default function App() {
         </main>
       ) : vistaActual === "contar" ? (
         <PantallaConteo key={sucursal.id} sucursalId={sucursal.id} />
+      ) : vistaActual === "contado" ? (
+        <PantallaContado key={sucursal.id} sucursalId={sucursal.id} />
+      ) : vistaActual === "jornada" ? (
+        <PantallaJornada key={sucursal.id} sucursal={sucursal} />
+      ) : vistaActual === "admin" ? (
+        <PantallaAdmin key={sucursal.id} sucursal={sucursal} sucursales={sucursales} />
       ) : (
         <PantallaResumen key={sucursal.id} sucursal={sucursal} />
       )}

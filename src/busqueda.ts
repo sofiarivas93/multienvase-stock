@@ -7,6 +7,7 @@ import { todosLosProductos } from "./almacen";
 type Entrada = { producto: Producto; codigo: string; nombre: string; texto: string };
 
 let indice: Promise<Entrada[]> | null = null;
+let porBarras: Promise<Map<string, Producto>> | null = null;
 
 // Minúsculas, sin acentos y sin signos: "DOÑA ÁNGELA 26X50" -> "dona angela 26x50".
 export function normalizar(s: string): string {
@@ -30,6 +31,15 @@ function armar(): Promise<Entrada[]> {
 
 export function invalidarIndice() {
   indice = null;
+  porBarras = null;
+}
+
+// Producto por su código de barras (lo que lee la cámara en la etiqueta del fabricante).
+export async function buscarPorBarras(codigo: string): Promise<Producto | undefined> {
+  porBarras ??= todosLosProductos().then(
+    (productos) => new Map(productos.filter((p) => p.codigo_barras).map((p) => [p.codigo_barras as string, p])),
+  );
+  return (await porBarras).get(codigo.trim());
 }
 
 export type Resultado = { productos: Producto[]; total: number };

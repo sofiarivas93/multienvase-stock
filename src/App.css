@@ -459,3 +459,395 @@ li + li > .item-boton {
   font-size: 1rem;
   letter-spacing: normal;
 }
+
+/* Lo contado y anulaciones */
+
+.item-derecha {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.enlace-peligro {
+  color: var(--error-texto);
+}
+
+.enlace:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.etiqueta-tipo {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--pendiente-fondo);
+  color: var(--pendiente-texto);
+  font-size: 0.75rem;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+
+.sin-enviar {
+  color: var(--pendiente-texto);
+  font-weight: 600;
+}
+
+.aviso-con-accion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aviso-con-accion .enlace {
+  flex-shrink: 0;
+}
+
+.aviso-neutro {
+  background: var(--sin-conexion-fondo);
+  color: var(--sin-conexion-texto);
+}
+
+/* Detalle de un producto en el resumen */
+
+.item-boton.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.item-boton[aria-expanded="true"] {
+  background: var(--fondo);
+}
+
+.detalle-producto {
+  padding: 8px 14px 12px;
+  background: var(--fondo);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sublista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subitem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.subitem + .subitem {
+  border-top: 1px solid var(--borde);
+}
+
+.subitem-texto {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  color: var(--texto-suave);
+}
+
+.subitem-cantidad {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Zonas y jornadas */
+
+.barra-zona {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 16px 0;
+}
+
+.barra-zona .campo {
+  width: 100%;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.check input {
+  width: 22px;
+  height: 22px;
+}
+
+.control-chico {
+  width: auto;
+  max-width: 55%;
+  min-height: 44px;
+  font-size: 0.95rem;
+}
+
+.zona {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.zona + .zona {
+  border-top: 1px solid var(--borde);
+}
+
+.zona-cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zona-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.chip {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.chip-ok {
+  background: var(--ok-fondo);
+  color: var(--ok-texto);
+}
+
+.chip-pendiente {
+  background: var(--pendiente-fondo);
+  color: var(--pendiente-texto);
+}
+
+.chip-neutro {
+  background: var(--sin-conexion-fondo);
+  color: var(--sin-conexion-texto);
+}
+
+.boton-claro {
+  background: var(--superficie);
+  color: var(--acento);
+  border: 1px solid var(--borde);
+}
+
+.pestana {
+  font-size: 0.95rem;
+}
+
+/* Administración */
+
+.pestanas-admin .pestana {
+  font-size: 0.82rem;
+  padding: 0 2px;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.segmentos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.segmento {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  background: var(--superficie);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segmento[aria-pressed="true"] {
+  background: var(--acento);
+  color: var(--acento-texto);
+  border-color: var(--acento);
+}
+
+.formulario {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Carga de archivos */
+
+.control-archivo {
+  font-size: 0.95rem;
+}
+
+.progreso {
+  position: relative;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--fondo);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.progreso-barra {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ok-fondo);
+  transition: width 0.2s;
+}
+
+.progreso span {
+  position: relative;
+}
+
+.columnas-csv {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.columnas-csv li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.columnas-csv li span:first-child {
+  color: var(--texto-suave);
+}
+
+.sin-columna {
+  color: var(--texto-suave);
+  font-style: italic;
+}
+
+.diferencia-grande {
+  color: var(--error-texto);
+  font-weight: 600;
+}
+
+/* Etiquetas */
+
+.control-copias {
+  width: 72px;
+  min-height: 44px;
+  text-align: center;
+}
+
+.hoja-etiquetas {
+  display: grid;
+  gap: 4mm;
+  padding: 4mm;
+  background: #fff;
+  color: #000;
+  border-radius: 8px;
+}
+
+.hoja-chica {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.hoja-grande {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.etiqueta-impresa {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1mm;
+  padding: 2mm;
+  border: 1px dashed #bbb;
+  break-inside: avoid;
+  overflow: hidden;
+}
+
+.hoja-chica .etiqueta-impresa {
+  height: 32mm;
+}
+
+.hoja-grande .etiqueta-impresa {
+  height: 62mm;
+}
+
+.etiqueta-barras {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.etiqueta-barras svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.etiqueta-codigo {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11pt;
+  font-weight: 700;
+}
+
+.etiqueta-nombre {
+  width: 100%;
+  font-size: 7pt;
+  line-height: 1.15;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hoja-grande .etiqueta-nombre {
+  font-size: 10pt;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 8mm;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .hoja-etiquetas,
+  .hoja-etiquetas * {
+    visibility: visible;
+  }
+
+  .hoja-etiquetas {
+    position: absolute;
+    inset: 0 0 auto 0;
+    padding: 0;
+    border-radius: 0;
+  }
+
+  .etiqueta-impresa {
+    border-color: #ddd;
+  }
+}

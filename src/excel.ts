@@ -33,6 +33,14 @@ const NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationship
 const NS_PR = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 export function crearXlsx<T>(hoja: string, columnas: Columna<T>[], filas: T[]): Blob {
+  return crearXlsxVarias([{ nombre: hoja, columnas, filas }]);
+}
+
+// Una hoja del libro. Las columnas y filas de cada hoja pueden ser de tipos distintos.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Hoja = { nombre: string; columnas: Columna<any>[]; filas: unknown[] };
+
+export function crearXlsxVarias(hojas: Hoja[]): Blob {
   const textos: string[] = [];
   const indiceTexto = new Map<string, number>();
   const idTexto = (s: string) => {
@@ -53,31 +61,33 @@ export function crearXlsx<T>(hoja: string, columnas: Columna<T>[], filas: T[]): 
     return `<c r="${ref}"${s} t="s"><v>${idTexto(v)}</v></c>`;
   };
 
-  const filasXml = [
-    `<row r="1">${columnas.map((c, i) => celda(`${letraColumna(i)}1`, c.titulo, 1)).join("")}</row>`,
-    ...filas.map((fila, f) => {
-      const r = f + 2;
-      return `<row r="${r}">${columnas.map((c, i) => celda(`${letraColumna(i)}${r}`, c.valor(fila))).join("")}</row>`;
-    }),
-  ];
+  const hojasXml = hojas.map(({ columnas, filas }) => {
+    const filasXml = [
+      `<row r="1">${columnas.map((c, i) => celda(`${letraColumna(i)}1`, c.titulo, 1)).join("")}</row>`,
+      ...filas.map((fila, f) => {
+        const r = f + 2;
+        return `<row r="${r}">${columnas.map((c, i) => celda(`${letraColumna(i)}${r}`, c.valor(fila))).join("")}</row>`;
+      }),
+    ];
+    const cols = columnas
+      .map((c, i) => (c.ancho ? `<col min="${i + 1}" max="${i + 1}" width="${c.ancho}" customWidth="1"/>` : ""))
+      .join("");
+    return (
+      `${DECL}<worksheet xmlns="${NS}" xmlns:r="${NS_R}">` +
+      `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+      (cols ? `<cols>${cols}</cols>` : "") +
+      `<sheetData>${filasXml.join("")}</sheetData></worksheet>`
+    );
+  });
 
-  const cols = columnas
-    .map((c, i) => (c.ancho ? `<col min="${i + 1}" max="${i + 1}" width="${c.ancho}" customWidth="1"/>` : ""))
-    .join("");
-
-  const hojaXml =
-    `${DECL}<worksheet xmlns="${NS}" xmlns:r="${NS_R}">` +
-    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
-    (cols ? `<cols>${cols}</cols>` : "") +
-    `<sheetData>${filasXml.join("")}</sheetData></worksheet>`;
-
+  const n = hojas.length;
   const archivos: Record<string, string> = {
     "[Content_Types].xml":
       `${DECL}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
       `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
       `<Default Extension="xml" ContentType="application/xml"/>` +
       `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-      `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+      hojas.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") +
       `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
       `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>` +
       `</Types>`,
@@ -86,13 +96,14 @@ export function crearXlsx<T>(hoja: string, columnas: Columna<T>[], filas: T[]): 
       `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
       `</Relationships>`,
     "xl/workbook.xml":
-      `${DECL}<workbook xmlns="${NS}" xmlns:r="${NS_R}">` +
-      `<sheets><sheet name="${xml(hoja.slice(0, 31))}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      `${DECL}<workbook xmlns="${NS}" xmlns:r="${NS_R}"><sheets>` +
+      hojas.map((h, i) => `<sheet name="${xml(h.nombre.replace(/[\\/?*:[\]]/g, " ").slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") +
+      `</sheets></workbook>`,
     "xl/_rels/workbook.xml.rels":
       `${DECL}<Relationships xmlns="${NS_PR}">` +
-      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
-      `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
+      hojas.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
+      `<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+      `<Relationship Id="rId${n + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
       `</Relationships>`,
     "xl/styles.xml":
       `${DECL}<styleSheet xmlns="${NS}">` +
@@ -103,9 +114,9 @@ export function crearXlsx<T>(hoja: string, columnas: Columna<T>[], filas: T[]): 
       `<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
       `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
       `</styleSheet>`,
-    "xl/worksheets/sheet1.xml": hojaXml,
   };
-  // sharedStrings al final: se llena mientras se arma la hoja.
+  hojasXml.forEach((h, i) => (archivos[`xl/worksheets/sheet${i + 1}.xml`] = h));
+  // sharedStrings al final: se llena mientras se arman las hojas.
   archivos["xl/sharedStrings.xml"] =
     `${DECL}<sst xmlns="${NS}" count="${textos.length}" uniqueCount="${textos.length}">` +
     textos.map((t) => `<si><t xml:space="preserve">${xml(t)}</t></si>`).join("") +

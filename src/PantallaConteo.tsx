@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ErrorApi, obtenerProducto, type Producto } from "./api";
 import { buscarEnCatalogo, contarCatalogo, guardarEnCatalogo } from "./almacen";
-import { buscarProductos, invalidarIndice, normalizar, type Resultado } from "./busqueda";
+import { buscarPorBarras, buscarProductos, invalidarIndice, normalizar, type Resultado } from "./busqueda";
 import { Escaner } from "./Escaner";
-import { registrarConteo, registrarNoEncontrado, useSincronizacion } from "./sincronizacion";
+import { accionZona } from "./api";
+import { actualizarJornada, elegirZona, useJornada, useZonaElegida } from "./jornada";
+import { useUsuario } from "./sesion";
+import {
+  anularRegistro, registrarConteo, registrarNoEncontrado, useSincronizacion, type Lugar,
+} from "./sincronizacion";
 import { formatoNumero, mensaje } from "./util";
 
 // Busca un código exacto: primero en el catálogo guardado en el celular (funciona sin
 // conexión) y, si no está, en el servidor, por si es un producto nuevo.
 // Devuelve null si el producto no existe.
 async function buscarPorCodigo(codigo: string): Promise<Producto | null> {
-  const local = (await buscarEnCatalogo(codigo)) ?? (await buscarEnCatalogo(codigo.toUpperCase()));
+  const local =
+    (await buscarEnCatalogo(codigo)) ?? (await buscarEnCatalogo(codigo.toUpperCase())) ?? (await buscarPorBarras(codigo));
   if (local) return local;
   // Con espacios es una búsqueda por nombre, no un código: no hace falta preguntar al servidor.
   if (/\s/.test(codigo)) return null;
@@ -40,12 +46,128 @@ function leerCantidad(texto: string): number | null {
   return Number(limpio.replace(",", "."));
 }
 
+type UltimoGuardado = {
+  texto: string;
+  uuid: string;
+  tipo: "conteo" | "no_encontrado";
+  codigo: string | null;
+  nombre: string;
+  unidad: string | null;
+  cantidad: number;
+  anulado?: boolean;
+};
+
 type Modo =
   | { tipo: "buscar" }
   | { tipo: "contar"; producto: Producto }
   | { tipo: "no_encontrado"; codigo: string };
 
+// Contar: primero la zona de la jornada abierta, después los productos.
 export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
+  const activa = useJornada(sucursalId);
+  const zonaId = useZonaElegida(sucursalId);
+  const usuario = useUsuario();
+  const [cerrando, setCerrando] = useState(false);
+  const [errorZona, setErrorZona] = useState<string | null>(null);
+
+  if (activa === null) {
+    return (
+      <main className="contenido">
+        <p className="vacio">
+          Cargando la jornada de conteo… Si no aparece, conectate a internet: hace falta descargarla una vez.
+        </p>
+      </main>
+    );
+  }
+  const { jornada, zonas } = activa;
+  if (!jornada) {
+    return (
+      <main className="contenido">
+        <p className="vacio">No hay una jornada de conteo abierta en esta sucursal. Pedí a administración que la abra.</p>
+        <button type="button" className="enlace" onClick={() => void actualizarJornada(sucursalId)}>Volver a revisar</button>
+      </main>
+    );
+  }
+  if (jornada.estado !== "abierta") {
+    return (
+      <main className="contenido">
+        <p className="vacio">
+          La jornada «{jornada.nombre}» está en revisión: ya no se puede contar. Si falta algo, pedí a administración
+          que la reabra.
+        </p>
+      </main>
+    );
+  }
+
+  // Primero las zonas asignadas a quien cuenta.
+  const ordenadas = [...zonas].sort(
+    (a, b) => Number(b.usuario_id === usuario?.id) - Number(a.usuario_id === usuario?.id),
+  );
+  const zona = zonas.find((z) => z.zona_id === zonaId) ?? null;
+
+  async function cerrarZona() {
+    if (!zona || !jornada || cerrando) return;
+    if (!window.confirm(`¿Terminaste de contar «${zona.nombre}»? Después ya no se le pueden agregar conteos.`)) return;
+    setCerrando(true);
+    setErrorZona(null);
+    try {
+      await accionZona(jornada.id, zona.zona_id, "cerrar");
+      await actualizarJornada(sucursalId);
+    } catch (e) {
+      setErrorZona(mensaje(e));
+    } finally {
+      setCerrando(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="barra-zona">
+        <label className="campo">
+          <span className="etiqueta">Zona · {jornada.nombre}</span>
+          <select
+            className="control"
+            value={zona ? zona.zona_id : ""}
+            onChange={(e) => elegirZona(sucursalId, e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">Elegí la zona…</option>
+            {ordenadas.map((z) => (
+              <option key={z.zona_id} value={z.zona_id}>
+                {z.nombre}
+                {z.usuario_id === usuario?.id ? " (asignada a vos)" : ""}
+                {z.cerrada_en ? " · cerrada" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        {zona && !zona.cerrada_en && (
+          <button type="button" className="enlace" onClick={() => void cerrarZona()} disabled={cerrando}>
+            {cerrando ? "Cerrando…" : "Terminé esta zona"}
+          </button>
+        )}
+        {errorZona && <p className="aviso aviso-error" role="alert">{errorZona}</p>}
+      </div>
+      {!zona ? (
+        <main className="contenido">
+          <p className="vacio">Elegí la zona (pasillo o estante) donde vas a contar.</p>
+        </main>
+      ) : zona.cerrada_en ? (
+        <main className="contenido">
+          <p className="vacio">
+            «{zona.nombre}» ya se cerró. Si falta contar algo, pedí a administración que la reabra, o elegí otra zona.
+          </p>
+        </main>
+      ) : (
+        <Contador
+          key={`${zona.zona_id}-${zona.ronda}`}
+          lugar={{ sucursal_id: sucursalId, jornada_id: jornada.id, zona_id: zona.zona_id, zona_nombre: zona.nombre }}
+        />
+      )}
+    </>
+  );
+}
+
+function Contador({ lugar }: { lugar: Lugar }) {
   const [modo, setModo] = useState<Modo>({ tipo: "buscar" });
   const [consulta, setConsulta] = useState("");
   const [resultado, setResultado] = useState<{ consulta: string; r: Resultado } | null>(null);
@@ -58,7 +180,9 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
   const [descripcion, setDescripcion] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [errorGuardar, setErrorGuardar] = useState<string | null>(null);
-  const [ultimoGuardado, setUltimoGuardado] = useState<{ texto: string; uuid: string } | null>(null);
+  // Lo último guardado, para el aviso y para poder anularlo ahí mismo si fue un error de tipeo.
+  const [ultimoGuardado, setUltimoGuardado] = useState<UltimoGuardado | null>(null);
+  const [anulandoUltimo, setAnulandoUltimo] = useState(false);
   const { pendientes, productosEnCatalogo } = useSincronizacion();
   // Se recalcula solo: el aviso pasa a verde cuando el registro llega al servidor.
   const ultimoEnviado = ultimoGuardado !== null && !pendientes.some((p) => p.uuid === ultimoGuardado.uuid);
@@ -151,21 +275,23 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
     try {
       if (modo.tipo === "contar") {
         const { producto } = modo;
-        const { uuid } = await registrarConteo({ sucursal_id: sucursalId, producto, cantidad: cantidadNumero });
+        const { uuid } = await registrarConteo({ ...lugar, producto, cantidad: cantidadNumero });
         setUltimoGuardado({
           texto: `${formatoNumero.format(cantidadNumero)} ${producto.unidad ?? ""} · ${producto.nombre}`.replace(/\s+/g, " "),
-          uuid,
+          uuid, tipo: "conteo", codigo: producto.codigo, nombre: producto.nombre, unidad: producto.unidad,
+          cantidad: cantidadNumero,
         });
       } else if (modo.tipo === "no_encontrado") {
         const { uuid } = await registrarNoEncontrado({
-          sucursal_id: sucursalId,
+          ...lugar,
           codigo: modo.codigo,
           descripcion,
           cantidad: cantidadNumero,
         });
         setUltimoGuardado({
           texto: `${formatoNumero.format(cantidadNumero)} · No encontrado: ${descripcion.trim()}`,
-          uuid,
+          uuid, tipo: "no_encontrado", codigo: modo.codigo.trim() || null, nombre: descripcion.trim(), unidad: null,
+          cantidad: cantidadNumero,
         });
       }
       volverABuscar();
@@ -173,6 +299,19 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
       setErrorGuardar(mensaje(e));
     } finally {
       setGuardando(false);
+    }
+  }
+
+  async function anularUltimo() {
+    if (!ultimoGuardado || anulandoUltimo) return;
+    setAnulandoUltimo(true);
+    try {
+      await anularRegistro({ ...ultimoGuardado, sucursal_id: lugar.sucursal_id });
+      setUltimoGuardado({ ...ultimoGuardado, anulado: true });
+    } catch (e) {
+      setErrorBuscar(mensaje(e));
+    } finally {
+      setAnulandoUltimo(false);
     }
   }
 
@@ -196,13 +335,24 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
   return (
     <>
       <main className="contenido">
-        {ultimoGuardado && (
-          <p className={`aviso ${ultimoEnviado ? "aviso-ok" : "aviso-pendiente"}`} role="status">
-            ✓ Guardado: {ultimoGuardado.texto}
-            {!ultimoEnviado && (
-              <span className="aviso-nota">Quedó en el celular y se envía solo cuando haya conexión.</span>
-            )}
+        {ultimoGuardado?.anulado ? (
+          <p className="aviso aviso-neutro" role="status">
+            Anulado: {ultimoGuardado.texto}. Si hacía falta, volvé a contarlo.
           </p>
+        ) : (
+          ultimoGuardado && (
+            <div className={`aviso aviso-con-accion ${ultimoEnviado ? "aviso-ok" : "aviso-pendiente"}`} role="status">
+              <span>
+                ✓ Guardado: {ultimoGuardado.texto}
+                {!ultimoEnviado && (
+                  <span className="aviso-nota">Quedó en el celular y se envía solo cuando haya conexión.</span>
+                )}
+              </span>
+              <button type="button" className="enlace" onClick={() => void anularUltimo()} disabled={anulandoUltimo}>
+                {anulandoUltimo ? "Anulando…" : "Anular"}
+              </button>
+            </div>
+          )
         )}
 
         {modo.tipo === "buscar" && (

@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
-import { obtenerNoEncontrados, obtenerResumen, type FilaResumen, type NoEncontrado, type Sucursal } from "./api";
+import {
+  cambiarEstadoJornada, obtenerJornadas, obtenerNoEncontrados, obtenerResumen, obtenerSinContar,
+  type FilaResumen, type Jornada, type NoEncontrado, type Sucursal,
+} from "./api";
 import { crearXlsx, descargar } from "./excel";
-import { useSincronizacion } from "./sincronizacion";
-import { codigosStartsoft, columnasStartsoft, faltanDatos, HOJA_STARTSOFT } from "./startsoft";
-import { formatoNumero, hoy, inicioDelDia, mensaje } from "./util";
+import { DetalleProducto } from "./DetalleProducto";
+import { anularRegistro, useSincronizacion } from "./sincronizacion";
+import {
+  codigosStartsoft, columnasStartsoft, diferencia, diferenciaGrande, faltanDatos, HOJA_STARTSOFT,
+} from "./startsoft";
+import { actualizarJornada } from "./jornada";
+import { descargarReporteControl } from "./reporteControl";
+import { confirmarAnulacion, formatoNumero, mensaje } from "./util";
 
 const formatoHora = new Intl.DateTimeFormat("es-PY", {
   day: "2-digit",
@@ -17,73 +25,190 @@ function horaLocal(utc: string): string {
   return formatoHora.format(new Date(`${utc.replace(" ", "T")}Z`));
 }
 
-function nombreArchivo(sucursal: Sucursal, desde: string, hasta: string): string {
-  const slug = sucursal.nombre
+function slug(texto: string): string {
+  return texto
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Za-z0-9]+/g, "_")
     .replace(/^_|_$/g, "")
     .toLowerCase();
-  return `ajuste_stock_${slug}_${desde === hasta ? desde : `${desde}_a_${hasta}`}.xlsx`;
 }
+
+const ESTADOS: Record<Jornada["estado"], string> = {
+  abierta: "abierta",
+  en_revision: "en revisión",
+  exportada: "exportada",
+};
 
 type Respuesta =
   | { clave: string; tipo: "error"; mensaje: string }
   | { clave: string; tipo: "listo"; filas: FilaResumen[]; noEncontrados: NoEncontrado[] };
 
+// Resumen y Excel de una jornada: suma lo que vale (ronda actual de cada zona, sin
+// anulados). Al exportar una jornada en revisión, queda marcada como exportada.
 export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
-  const [desde, setDesde] = useState(hoy);
-  const [hasta, setHasta] = useState(hoy);
+  const [jornadas, setJornadas] = useState<Jornada[] | null>(null);
+  const [errorJornadas, setErrorJornadas] = useState<string | null>(null);
+  const [jornadaElegida, setJornadaElegida] = useState<number | null>(null);
   const [respuesta, setRespuesta] = useState<Respuesta | null>(null);
   const [recarga, setRecarga] = useState(0);
+  // Producto desplegado para ver cada conteo y anular el que esté mal.
+  const [abierto, setAbierto] = useState<string | null>(null);
+  const [anulando, setAnulando] = useState<string | null>(null);
+  const [errorAnular, setErrorAnular] = useState<string | null>(null);
 
   const sinEnviar = useSincronizacion().pendientes.filter((p) => p.sucursal_id === sucursal.id).length;
-  const rangoValido = desde !== "" && hasta !== "" && desde <= hasta;
-  // Mientras no llegue la respuesta de la consulta actual, se muestra "Cargando…".
-  const clave = `${sucursal.id}|${desde}|${hasta}|${recarga}`;
-  const estado = respuesta?.clave === clave ? respuesta : { tipo: "cargando" as const };
+  const [exportando, setExportando] = useState(false);
+  const [soloDiferencias, setSoloDiferencias] = useState(false);
+  const [armandoReporte, setArmandoReporte] = useState(false);
+  const [sinContar, setSinContar] = useState<{ jornada: number; lista: Awaited<ReturnType<typeof obtenerSinContar>> } | null>(null);
 
   useEffect(() => {
-    if (!rangoValido) return;
     let vigente = true;
-    const fin = inicioDelDia(hasta);
-    fin.setDate(fin.getDate() + 1);
-    Promise.all([
-      obtenerResumen(sucursal.id, inicioDelDia(desde), fin),
-      obtenerNoEncontrados(sucursal.id, inicioDelDia(desde), fin),
-    ])
+    obtenerJornadas(sucursal.id)
+      .then((lista) => vigente && setJornadas(lista))
+      .catch((e) => vigente && setErrorJornadas(mensaje(e)));
+    return () => {
+      vigente = false;
+    };
+  }, [sucursal.id, recarga]);
+
+  // Por defecto, la jornada activa (o la última).
+  const jornada =
+    jornadas?.find((j) => j.id === jornadaElegida) ?? jornadas?.find((j) => j.estado !== "exportada") ?? jornadas?.[0] ?? null;
+
+  // Mientras no llegue la respuesta de la consulta actual, se muestra "Cargando…";
+  // si solo se recarga (por ejemplo, después de anular), queda la lista anterior.
+  const base = `${jornada?.id}|`;
+  const clave = `${base}${recarga}`;
+  const estado = respuesta?.clave.startsWith(base) ? respuesta : { tipo: "cargando" as const };
+
+  const jornadaId = jornada?.id;
+  useEffect(() => {
+    if (jornadaId === undefined) return;
+    let vigente = true;
+    Promise.all([obtenerResumen(jornadaId), obtenerNoEncontrados(jornadaId)])
       .then(([filas, noEncontrados]) => vigente && setRespuesta({ clave, tipo: "listo", filas, noEncontrados }))
       .catch((e) => vigente && setRespuesta({ clave, tipo: "error", mensaje: mensaje(e) }));
     return () => {
       vigente = false;
     };
-  }, [sucursal.id, desde, hasta, rangoValido, clave]);
+  }, [jornadaId, clave]);
 
   const filas = estado.tipo === "listo" ? estado.filas : [];
+  const conSistema = filas.filter((f) => f.sistema != null);
+  const grandes = filas.filter(diferenciaGrande);
+  const visibles = soloDiferencias ? grandes : filas;
   const noEncontrados = estado.tipo === "listo" ? estado.noEncontrados : [];
   const totalConteos = filas.reduce((s, f) => s + f.conteos, 0);
   const codigos = codigosStartsoft(sucursal);
   const incompletos = filas.filter(faltanDatos).length;
+  const sinCosto = filas.filter((f) => !f.costo).length;
 
-  function bajarExcel() {
-    descargar(crearXlsx(HOJA_STARTSOFT, columnasStartsoft(sucursal), filas), nombreArchivo(sucursal, desde, hasta));
+  async function anularNoEncontrado(n: NoEncontrado) {
+    if (anulando) return;
+    if (!confirmarAnulacion({ tipo: "no_encontrado", nombre: n.descripcion, cantidad: n.cantidad, unidad: null, usuario: n.usuario })) {
+      return;
+    }
+    setAnulando(n.uuid);
+    setErrorAnular(null);
+    try {
+      await anularRegistro({
+        tipo: "no_encontrado", uuid: n.uuid, sucursal_id: sucursal.id, codigo: n.codigo,
+        nombre: n.descripcion, unidad: null, cantidad: n.cantidad,
+      });
+      setRecarga((k) => k + 1);
+    } catch (e) {
+      setErrorAnular(mensaje(e));
+    } finally {
+      setAnulando(null);
+    }
+  }
+
+  async function bajarExcel() {
+    if (!jornada || exportando) return;
+    if (
+      jornada.estado === "abierta" &&
+      !window.confirm(
+        "La jornada sigue abierta: todavía pueden entrar conteos. ¿Descargar igual un borrador? Para el Excel final, pasala a revisión en la pestaña Jornada.",
+      )
+    ) {
+      return;
+    }
+    descargar(
+      crearXlsx(HOJA_STARTSOFT, columnasStartsoft(sucursal), filas),
+      `ajuste_stock_${slug(sucursal.nombre)}_${slug(jornada.nombre)}.xlsx`,
+    );
+    if (
+      jornada.estado === "en_revision" &&
+      window.confirm(
+        "¿Marcar la jornada como exportada? Hacelo cuando el Excel esté listo para Startsoft: después ya no se puede cambiar ni abrir de nuevo.",
+      )
+    ) {
+      setExportando(true);
+      try {
+        await cambiarEstadoJornada(jornada.id, "exportada");
+        await actualizarJornada(sucursal.id);
+        setRecarga((k) => k + 1);
+      } catch (e) {
+        setErrorAnular(mensaje(e));
+      } finally {
+        setExportando(false);
+      }
+    }
+  }
+
+  if (errorJornadas) {
+    return (
+      <main className="contenido">
+        <p className="aviso aviso-error" role="alert">{errorJornadas}</p>
+      </main>
+    );
+  }
+  if (!jornadas) {
+    return <main className="contenido"><p className="vacio">Cargando…</p></main>;
+  }
+  if (!jornada) {
+    return (
+      <main className="contenido">
+        <p className="vacio">Todavía no hay jornadas en {sucursal.nombre}. Abrí una en la pestaña Jornada.</p>
+      </main>
+    );
   }
 
   return (
     <>
       <main className="contenido">
-        <div className="fila">
-          <label className="campo campo-fecha">
-            <span className="etiqueta">Desde</span>
-            <input type="date" className="control" value={desde} max={hasta || undefined}
-              onChange={(e) => setDesde(e.target.value)} />
-          </label>
-          <label className="campo campo-fecha">
-            <span className="etiqueta">Hasta</span>
-            <input type="date" className="control" value={hasta} min={desde || undefined}
-              onChange={(e) => setHasta(e.target.value)} />
-          </label>
-        </div>
+        <label className="campo">
+          <span className="etiqueta">Jornada</span>
+          <select className="control" value={jornada.id} onChange={(e) => setJornadaElegida(Number(e.target.value))}>
+            {jornadas.map((j) => (
+              <option key={j.id} value={j.id}>{j.nombre} · {ESTADOS[j.estado]}</option>
+            ))}
+          </select>
+        </label>
+        {jornada.estado === "abierta" && (
+          <p className="aviso aviso-pendiente">
+            La jornada sigue abierta: el resumen puede cambiar. Pasala a revisión en la pestaña Jornada antes de
+            exportar.
+          </p>
+        )}
+        {jornada.estado === "exportada" && jornada.exportada_en && (
+          <p className="aviso aviso-neutro">Exportada el {horaLocal(jornada.exportada_en)}.</p>
+        )}
+        <button
+          type="button"
+          className="boton boton-claro"
+          disabled={armandoReporte}
+          onClick={() => {
+            setArmandoReporte(true);
+            descargarReporteControl(jornada, sucursal)
+              .catch((e) => setErrorAnular(mensaje(e)))
+              .finally(() => setArmandoReporte(false));
+          }}
+        >
+          {armandoReporte ? "Armando el reporte…" : "Reporte de control (por zona y empleado)"}
+        </button>
 
         {sinEnviar > 0 && (
           <p className="aviso aviso-pendiente">
@@ -92,9 +217,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
           </p>
         )}
 
-        {!rangoValido ? (
-          <p className="aviso aviso-error">Elegí un rango válido: "Desde" no puede ser posterior a "Hasta".</p>
-        ) : estado.tipo === "cargando" ? (
+        {estado.tipo === "cargando" ? (
           <p className="vacio">Cargando…</p>
         ) : estado.tipo === "error" ? (
           <div className="aviso aviso-error" role="alert">
@@ -102,7 +225,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
             <button type="button" className="enlace" onClick={() => setRecarga((n) => n + 1)}>Reintentar</button>
           </div>
         ) : filas.length === 0 && noEncontrados.length === 0 ? (
-          <p className="vacio">No hay conteos en {sucursal.nombre} para estas fechas.</p>
+          <p className="vacio">Todavía no hay conteos en esta jornada.</p>
         ) : (
           <>
             {codigos.provisorios && (
@@ -113,37 +236,126 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
             )}
             {incompletos > 0 && (
               <p className="aviso aviso-pendiente">
-                {incompletos === 1 ? "1 producto no tiene" : `${incompletos} productos no tienen`} impuesto, costo o
-                precio de venta cargado: en el Excel esas celdas quedan vacías.
+                {incompletos === 1 ? "1 producto no tiene" : `${incompletos} productos no tienen`} impuesto, costo (o
+                tienen costo 0) o precio de venta: en el Excel esas celdas quedan vacías o en 0.
+                {sinCosto > 0
+                  ? ` ${sinCosto === 1 ? "Uno no tiene" : `${sinCosto} no tienen`} costo: corregilo en Admin > Costos.`
+                  : " Impuesto y precio se actualizan subiendo de nuevo la lista de productos (Admin > Productos)."}
               </p>
             )}
-            {filas.length === 0 && <p className="vacio">No hay conteos de productos del catálogo para estas fechas.</p>}
+            {errorAnular && <p className="aviso aviso-error" role="alert">{errorAnular}</p>}
+            {filas.length > 0 && (
+              <p className="detalle">Tocá un producto para ver cada conteo y anular el que esté mal.</p>
+            )}
+            {filas.length === 0 && <p className="vacio">No hay conteos de productos del catálogo en esta jornada.</p>}
             {filas.length > 0 && (
               <p className="totales">
                 <strong>{filas.length}</strong> {filas.length === 1 ? "producto" : "productos"} ·{" "}
                 {totalConteos} {totalConteos === 1 ? "conteo" : "conteos"}
+                {conSistema.length > 0 && (
+                  <> · contra Startsoft: {conSistema.length - grandes.length} sin diferencia importante, <strong>{grandes.length}</strong> para revisar</>
+                )}
               </p>
+            )}
+            {conSistema.length === 0 && filas.length > 0 && (
+              <p className="detalle">Para comparar con el stock de Startsoft, subí las existencias en Admin &gt; Productos.</p>
+            )}
+            {grandes.length > 0 && (
+              <label className="check">
+                <input type="checkbox" checked={soloDiferencias} onChange={(e) => setSoloDiferencias(e.target.checked)} />
+                <span>Ver solo las diferencias para revisar ({grandes.length})</span>
+              </label>
             )}
             {filas.length > 0 && (
               <ul className="lista">
-                {filas.map((f) => (
-                  <li key={f.codigo} className="item">
-                    <div className="item-texto">
-                      <p className="item-nombre">{f.nombre}</p>
-                      <p className="item-detalle">
-                        <span className="codigo">{f.codigo}</span>
-                        {" · "}
-                        {f.conteos > 1 ? `${f.conteos} conteos, último ` : ""}
-                        {horaLocal(f.ultimo)}
-                      </p>
-                    </div>
-                    <p className="item-cantidad">
-                      {formatoNumero.format(f.cantidad)}
-                      {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
-                    </p>
+                {visibles.map((f) => (
+                  <li key={f.codigo}>
+                    <button
+                      type="button"
+                      className="item item-boton"
+                      aria-expanded={abierto === f.codigo}
+                      onClick={() => setAbierto((a) => (a === f.codigo ? null : f.codigo))}
+                    >
+                      <span className="item-texto">
+                        <span className="item-nombre">{f.nombre}</span>
+                        <span className="item-detalle">
+                          <span className="codigo">{f.codigo}</span>
+                          {" · "}
+                          {f.zonas > 1 ? `${f.zonas} zonas · ` : ""}
+                          {f.conteos > 1 ? `${f.conteos} conteos, último ` : ""}
+                          {horaLocal(f.ultimo)}
+                        </span>
+                        {f.sistema != null && (
+                          <span className={`item-detalle ${diferenciaGrande(f) ? "diferencia-grande" : ""}`}>
+                            Startsoft: {formatoNumero.format(f.sistema)} · diferencia{" "}
+                            {(diferencia(f) ?? 0) > 0 ? "+" : ""}
+                            {formatoNumero.format(diferencia(f) ?? 0)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="item-cantidad">
+                        {formatoNumero.format(f.cantidad)}
+                        {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
+                      </span>
+                    </button>
+                    {abierto === f.codigo && (
+                      <DetalleProducto
+                        key={recarga}
+                        sucursalId={sucursal.id}
+                        jornadaId={jornada.id}
+                        codigo={f.codigo}
+                        soloLectura={jornada.estado === "exportada"}
+                        onAnulado={() => setRecarga((k) => k + 1)}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
+            )}
+
+            {conSistema.length > 0 && (
+              <section className="seccion">
+                <h2 className="seccion-titulo">Con stock en Startsoft y sin contar</h2>
+                {sinContar?.jornada === jornada.id ? (
+                  sinContar.lista.length === 0 ? (
+                    <p className="detalle">Se contó todo lo que tiene stock en Startsoft.</p>
+                  ) : (
+                    <>
+                      <p className="detalle">
+                        {sinContar.lista.length >= 500 ? "500 o más" : sinContar.lista.length} productos. No van en el
+                        Excel: en Startsoft quedan como están. Si están en la sucursal, contalos; si no, revisá el stock.
+                      </p>
+                      <ul className="lista">
+                        {sinContar.lista.slice(0, 100).map((p) => (
+                          <li key={p.codigo} className="item">
+                            <div className="item-texto">
+                              <p className="item-nombre">{p.nombre}</p>
+                              <p className="item-detalle"><span className="codigo">{p.codigo}</span></p>
+                            </div>
+                            <p className="item-cantidad">
+                              {formatoNumero.format(p.sistema)}
+                              {p.unidad && <span className="item-unidad"> {p.unidad}</span>}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="boton boton-claro"
+                    onClick={() => {
+                      const id = jornada.id;
+                      obtenerSinContar(id)
+                        .then((lista) => setSinContar({ jornada: id, lista }))
+                        .catch((e) => setErrorAnular(mensaje(e)));
+                    }}
+                  >
+                    Ver los que faltan contar
+                  </button>
+                )}
+              </section>
             )}
 
             {noEncontrados.length > 0 && (
@@ -162,10 +374,21 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                         <p className="item-nombre">{n.descripcion}</p>
                         <p className="item-detalle">
                           {n.codigo && <><span className="codigo">{n.codigo}</span>{" · "}</>}
+                          {n.zona && <>{n.zona} · </>}
                           {n.usuario ?? "sin usuario"} · {horaLocal(n.creado_en)}
                         </p>
                       </div>
-                      <p className="item-cantidad">{formatoNumero.format(n.cantidad)}</p>
+                      <div className="item-derecha">
+                        <p className="item-cantidad">{formatoNumero.format(n.cantidad)}</p>
+                        {jornada.estado !== "exportada" && <button
+                          type="button"
+                          className="enlace enlace-peligro"
+                          onClick={() => void anularNoEncontrado(n)}
+                          disabled={anulando !== null}
+                        >
+                          {anulando === n.uuid ? "Anulando…" : "Anular"}
+                        </button>}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -176,8 +399,8 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
       </main>
 
       <footer className="barra-inferior">
-        <button type="button" className="boton" onClick={bajarExcel} disabled={filas.length === 0 || !rangoValido}>
-          Descargar Excel
+        <button type="button" className="boton" onClick={() => void bajarExcel()} disabled={filas.length === 0 || exportando}>
+          {exportando ? "Marcando como exportada…" : "Descargar Excel"}
         </button>
       </footer>
     </>
