@@ -169,6 +169,8 @@ export type Registro = {
   usuario_id: number | null;
   usuario: string | null;
   zona: string | null;
+  estado_jornada: EstadoJornada | null; // null en registros anteriores a las jornadas
+  zona_cerrada_en: string | null;
 };
 
 // Por rango de fechas de una sucursal ("Lo contado") o por jornada (revisión).

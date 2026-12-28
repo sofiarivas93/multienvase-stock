@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { obtenerRegistros, type Registro } from "./api";
+import { useJornada } from "./jornada";
 import { useUsuario } from "./sesion";
 import { anularRegistro, esAnulacion, useSincronizacion } from "./sincronizacion";
-import { confirmarAnulacion, formatoNumero, hoy, inicioDelDia, mensaje } from "./util";
+import { confirmarAnulacion, formatoNumero, hoy, inicioDelDia, mensaje, motivoNoAnular } from "./util";
 
 const formatoHora = new Intl.DateTimeFormat("es-PY", { hour: "2-digit", minute: "2-digit" });
 
@@ -24,6 +25,8 @@ const ultimas = new Map<string, Registro[]>();
 export function PantallaContado({ sucursalId }: { sucursalId: number }) {
   const usuario = useUsuario();
   const { pendientes, enLinea } = useSincronizacion();
+  const activa = useJornada(sucursalId);
+  const esAdmin = usuario?.rol === "admin";
   const [respuesta, setRespuesta] = useState<Respuesta | null>(null);
   const [recarga, setRecarga] = useState(0);
   const [anulando, setAnulando] = useState<string | null>(null);
@@ -76,6 +79,16 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
       usuario_id: p.usuario_id ?? null,
       usuario: p.usuario_nombre ?? null,
       zona: p.zona_nombre ?? null,
+      // Lo que no se envió todavía toma el estado de la jornada guardada en el celular: si su
+      // jornada ya no es la activa, se cerró.
+      estado_jornada:
+        p.jornada_id == null || !activa ? null
+        : activa.jornada?.id === p.jornada_id ? activa.jornada.estado
+        : "exportada",
+      zona_cerrada_en:
+        activa?.jornada?.id === p.jornada_id
+          ? (activa?.zonas.find((z) => z.zona_id === p.zona_id)?.cerrada_en ?? null)
+          : null,
       sinEnviar: true,
     }))
     .reverse();
@@ -126,7 +139,7 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
         <>
           <p className="totales">
             Hoy: <strong>{filas.length}</strong> {filas.length === 1 ? "registro" : "registros"}. Si cargaste algo mal,
-            anulalo y volvé a contarlo.
+            anulalo y volvé a contarlo mientras la zona siga abierta; después, pedíselo a administración.
           </p>
           <ul className="lista">
             {filas.map((f) => (
@@ -148,7 +161,10 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
                     {formatoNumero.format(f.cantidad)}
                     {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
                   </p>
-                  {f.uuid && (
+                  {f.uuid && motivoNoAnular(f, esAdmin) && (
+                    <span className="item-unidad">{motivoNoAnular(f, esAdmin)}</span>
+                  )}
+                  {f.uuid && !motivoNoAnular(f, esAdmin) && (
                     <button
                       type="button"
                       className="enlace enlace-peligro"

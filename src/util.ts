@@ -16,6 +16,19 @@ export function inicioDelDia(fecha: string): Date {
   return new Date(a, m - 1, d);
 }
 
+// Por qué no se puede anular un registro, o null si se puede. Son las mismas reglas que
+// aplica el servidor (anular en worker/index.ts): con la jornada cerrada nadie anula, y con
+// la zona cerrada solo administración. Que sea lo propio lo filtra cada pantalla.
+export function motivoNoAnular(
+  r: { estado_jornada: string | null; zona_cerrada_en: string | null },
+  esAdmin: boolean,
+): string | null {
+  if (r.estado_jornada === "exportada") return "Jornada exportada";
+  if (r.estado_jornada === "en_revision") return "Jornada cerrada";
+  if (r.zona_cerrada_en && !esAdmin) return "Zona cerrada";
+  return null;
+}
+
 // Pregunta antes de anular un conteo o un no encontrado.
 export function confirmarAnulacion(r: {
   tipo: "conteo" | "no_encontrado";

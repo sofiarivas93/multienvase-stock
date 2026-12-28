@@ -13,6 +13,9 @@ import { actualizarJornada } from "./jornada";
 import { descargarReporteControl } from "./reporteControl";
 import { confirmarAnulacion, formatoNumero, mensaje } from "./util";
 
+// El reporte de control (src/reporteControl.ts) está oculto por ahora: poner en true para mostrarlo.
+const MOSTRAR_REPORTE_CONTROL = false;
+
 const formatoHora = new Intl.DateTimeFormat("es-PY", {
   day: "2-digit",
   month: "2-digit",
@@ -196,19 +199,21 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
         {jornada.estado === "exportada" && jornada.exportada_en && (
           <p className="aviso aviso-neutro">Exportada el {horaLocal(jornada.exportada_en)}.</p>
         )}
-        <button
-          type="button"
-          className="boton boton-claro"
-          disabled={armandoReporte}
-          onClick={() => {
-            setArmandoReporte(true);
-            descargarReporteControl(jornada, sucursal)
-              .catch((e) => setErrorAnular(mensaje(e)))
-              .finally(() => setArmandoReporte(false));
-          }}
-        >
-          {armandoReporte ? "Armando el reporte…" : "Reporte de control (por zona y empleado)"}
-        </button>
+        {MOSTRAR_REPORTE_CONTROL && (
+          <button
+            type="button"
+            className="boton boton-claro"
+            disabled={armandoReporte}
+            onClick={() => {
+              setArmandoReporte(true);
+              descargarReporteControl(jornada, sucursal)
+                .catch((e) => setErrorAnular(mensaje(e)))
+                .finally(() => setArmandoReporte(false));
+            }}
+          >
+            {armandoReporte ? "Armando el reporte…" : "Reporte de control (por zona y empleado)"}
+          </button>
+        )}
 
         {sinEnviar > 0 && (
           <p className="aviso aviso-pendiente">
@@ -245,7 +250,13 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
             )}
             {errorAnular && <p className="aviso aviso-error" role="alert">{errorAnular}</p>}
             {filas.length > 0 && (
-              <p className="detalle">Tocá un producto para ver cada conteo y anular el que esté mal.</p>
+              <p className="detalle">
+                {jornada.estado === "abierta"
+                  ? "Tocá un producto para ver cada conteo y anular el que esté mal."
+                  : jornada.estado === "en_revision"
+                    ? "Tocá un producto para ver cada conteo. La jornada está cerrada: para anular algo, volvé a abrirla en la pestaña Jornada."
+                    : "Tocá un producto para ver cada conteo. La jornada ya se exportó: no se puede modificar."}
+              </p>
             )}
             {filas.length === 0 && <p className="vacio">No hay conteos de productos del catálogo en esta jornada.</p>}
             {filas.length > 0 && (
@@ -304,7 +315,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                         sucursalId={sucursal.id}
                         jornadaId={jornada.id}
                         codigo={f.codigo}
-                        soloLectura={jornada.estado === "exportada"}
+                        soloLectura={jornada.estado !== "abierta"}
                         onAnulado={() => setRecarga((k) => k + 1)}
                       />
                     )}
@@ -380,7 +391,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                       </div>
                       <div className="item-derecha">
                         <p className="item-cantidad">{formatoNumero.format(n.cantidad)}</p>
-                        {jornada.estado !== "exportada" && <button
+                        {jornada.estado === "abierta" && <button
                           type="button"
                           className="enlace enlace-peligro"
                           onClick={() => void anularNoEncontrado(n)}

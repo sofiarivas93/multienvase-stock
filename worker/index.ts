@@ -318,18 +318,22 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
 
   const conteos =
     `SELECT 'conteo' AS tipo, c.id, c.uuid, c.producto_codigo AS codigo, p.nombre, p.unidad, c.cantidad,
-            c.creado_en, c.usuario_id, COALESCE(u.nombre, c.usuario) AS usuario, z.nombre AS zona
+            c.creado_en, c.usuario_id, COALESCE(u.nombre, c.usuario) AS usuario, z.nombre AS zona,
+            j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en
        FROM conteos c
        ${pc.join}
+       LEFT JOIN jornadas j ON j.id = c.jornada_id
        JOIN productos p ON p.codigo = c.producto_codigo
        LEFT JOIN usuarios u ON u.id = c.usuario_id
        LEFT JOIN zonas z ON z.id = c.zona_id
       WHERE ${pc.where}`;
   const noEncontrados =
     `SELECT 'no_encontrado' AS tipo, n.id, n.uuid, n.codigo, n.descripcion AS nombre, NULL AS unidad, n.cantidad,
-            n.creado_en, n.usuario_id, u.nombre AS usuario, z.nombre AS zona
+            n.creado_en, n.usuario_id, u.nombre AS usuario, z.nombre AS zona,
+            j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en
        FROM no_encontrados n
        ${pn.join}
+       LEFT JOIN jornadas j ON j.id = n.jornada_id
        LEFT JOIN usuarios u ON u.id = n.usuario_id
        LEFT JOIN zonas z ON z.id = n.zona_id
       WHERE ${pn.where}`;
@@ -343,31 +347,53 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
   return Response.json(results);
 }
 
-// Anula un conteo o un no encontrado por su uuid. Cada uno puede anular lo suyo;
-// administración, cualquiera. Anular dos veces no cambia nada.
+// Anula un conteo o un no encontrado por su uuid. Reglas (las mismas que aplica el celular, en src/util.ts):
+// - mientras la jornada está abierta y la zona también, cada uno anula lo suyo y administración, cualquiera;
+// - con la zona cerrada, solo administración;
+// - con la jornada cerrada (en revisión o exportada), nadie: hay que volver a abrirla.
+// Los registros anteriores a las jornadas siguen la primera regla. Anular dos veces no cambia nada.
 async function anular(tabla: "conteos" | "no_encontrados", clave: string, env: Env, usuario: Usuario): Promise<Response> {
   const uuid = validarUuid(clave, true);
   if (esError(uuid)) return error(uuid.error, 400);
   const fila = await env.DB.prepare(
-    `SELECT t.id, t.usuario_id, t.anulado_en, j.estado AS estado_jornada
-       FROM ${tabla} t LEFT JOIN jornadas j ON j.id = t.jornada_id
+    `SELECT t.id, t.usuario_id, t.anulado_en, j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en
+       FROM ${tabla} t
+       LEFT JOIN jornadas j ON j.id = t.jornada_id
+       LEFT JOIN jornada_zonas jz ON jz.jornada_id = t.jornada_id AND jz.zona_id = t.zona_id
       WHERE t.uuid = ?`
   )
     .bind(uuid)
-    .first<{ id: number; usuario_id: number | null; anulado_en: string | null; estado_jornada: string | null }>();
+    .first<{
+      id: number;
+      usuario_id: number | null;
+      anulado_en: string | null;
+      estado_jornada: string | null;
+      zona_cerrada_en: string | null;
+    }>();
   const que = tabla === "conteos" ? "el conteo" : "el registro de producto no encontrado";
   if (!fila) return error(`No existe ${que} que querés anular.`, 404);
-  if (usuario.rol !== "admin" && fila.usuario_id !== usuario.id) {
+  const admin = usuario.rol === "admin";
+  if (!admin && fila.usuario_id !== usuario.id) {
     return error(`Solo podés anular lo que cargaste vos. Pedí a administración que anule ${que}.`, 403);
   }
-  if (fila.estado_jornada === "exportada" && !fila.anulado_en) {
+  if (fila.anulado_en) return Response.json({ uuid, anulado: true });
+  if (fila.estado_jornada === "exportada") {
     return error("La jornada ya se exportó a Startsoft: no se puede anular.", 409);
   }
-  if (!fila.anulado_en) {
-    await env.DB.prepare(`UPDATE ${tabla} SET anulado_en = datetime('now'), anulado_por = ? WHERE id = ? AND anulado_en IS NULL`)
-      .bind(usuario.id, fila.id)
-      .run();
+  if (fila.estado_jornada === "en_revision") {
+    return error(
+      admin
+        ? "La jornada está cerrada (en revisión): para anular, volvé a abrirla en la pestaña Jornada."
+        : "La jornada ya se cerró: no se puede anular.",
+      409
+    );
   }
+  if (fila.zona_cerrada_en && !admin) {
+    return error(`La zona ya se cerró: solo administración puede anular ${que}.`, 403);
+  }
+  await env.DB.prepare(`UPDATE ${tabla} SET anulado_en = datetime('now'), anulado_por = ? WHERE id = ? AND anulado_en IS NULL`)
+    .bind(usuario.id, fila.id)
+    .run();
   return Response.json({ uuid, anulado: true });
 }
 

@@ -22,7 +22,7 @@ export function DetalleProducto(props: {
   sucursalId: number;
   jornadaId: number;
   codigo: string;
-  soloLectura: boolean; // jornada exportada: ya no se anula
+  soloLectura: boolean; // jornada cerrada (en revisión o exportada): ya no se anula
   onAnulado: () => void;
 }) {
   const { sucursalId, jornadaId, codigo, soloLectura, onAnulado } = props;
