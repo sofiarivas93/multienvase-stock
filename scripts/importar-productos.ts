@@ -25,9 +25,11 @@ const ALIAS: Record<Campo, string[]> = {
   nombre: ["nombre", "descripcion", "descripcion del producto", "descripcion de producto", "descripcion articulo", "articulo descripcion", "producto", "detalle"],
   unidad: ["unidad", "unidad medida", "unidad de medida", "um", "u m", "medida", "presentacion"],
   categoria: ["categoria", "rubro", "familia", "grupo", "linea", "seccion", "subrubro"],
-  impuesto: ["impuesto", "iva", "tasa iva", "tasa", "gravado", "tipo iva"],
+  // Startsoft trae IMPUESTO COMPRA e IMPUESTO VENTA: para el ajuste de stock vale el de venta.
+  impuesto: ["impuesto venta", "impuesto de venta", "impuesto", "iva", "tasa iva", "tasa", "gravado", "tipo iva"],
   costo: ["costo", "costo unitario", "costo del producto", "precio costo", "precio de costo", "ultimo costo", "costo promedio"],
-  precio: ["precio de venta", "precio venta", "precio", "pvp", "precio publico", "precio de lista", "precio lista"],
+  // Startsoft trae tres listas (PRECIO ML 1, 2 y 3): se toma la 1.
+  precio: ["precio de venta", "precio venta", "precio ml 1", "precio lista 1", "precio", "pvp", "precio publico", "precio de lista", "precio lista"],
 };
 
 type Campo = "codigo" | "nombre" | "unidad" | "categoria" | "impuesto" | "costo" | "precio";
@@ -54,6 +56,37 @@ function leerNumero(texto: string): number | null {
   }
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
+}
+
+// Códigos de UNIDAD DE MEDIDA de Startsoft.
+const UNIDADES: Record<string, string> = {
+  "1": "unidad", "2": "kilo", "3": "litro", "4": "gramo", "5": "caja", "6": "metros", "7": "paquete",
+};
+
+// Algunos nombres vienen con la codificación rota una o más veces ("DOÃ‘A", "CHAMPAÃƒÂ‘ERA"):
+// se vuelven a leer los caracteres como bytes de Windows-1252 y se decodifican como UTF-8
+// mientras el resultado sea UTF-8 válido.
+const BYTE_1252 = new Map<string, number>();
+{
+  const decodificador = new TextDecoder("windows-1252");
+  for (let b = 0; b < 256; b++) BYTE_1252.set(decodificador.decode(new Uint8Array([b])), b);
+}
+function arreglarCodificacion(texto: string): string {
+  let actual = texto;
+  for (let vuelta = 0; vuelta < 3 && /[ÃÂ]/.test(actual); vuelta++) {
+    const bytes: number[] = [];
+    for (const c of actual) {
+      const b = BYTE_1252.get(c) ?? (c.charCodeAt(0) < 256 ? c.charCodeAt(0) : undefined);
+      if (b === undefined) return actual;
+      bytes.push(b);
+    }
+    try {
+      actual = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+    } catch {
+      return actual;
+    }
+  }
+  return actual;
 }
 
 // "10", "10%", "IVA 10", "Gravado 5%", "Exenta".
@@ -202,14 +235,17 @@ function main() {
 
   const valor = (fila: string[], campo: Campo): string | null => {
     const i = indices[campo];
-    const v = i === -1 ? "" : (fila[i] ?? "").trim().replace(/\s+/g, " ");
+    const v = i === -1 ? "" : arreglarCodificacion((fila[i] ?? "").trim().replace(/\s+/g, " "));
     return v === "" ? null : v;
   };
+
+  const unidad = (v: string | null) => (v !== null && UNIDADES[v]) || v;
 
   const productos = new Map<string, Producto>();
   let sinCodigo = 0;
   let sinNombre = 0;
   let repetidos = 0;
+  let codificacionArreglada = 0;
   const numerosInvalidos: string[] = [];
   const numero = (fila: string[], campo: CampoNumero, codigo: string): number | null => {
     const v = valor(fila, campo);
@@ -224,10 +260,11 @@ function main() {
     if (codigo === null) { sinCodigo++; continue; }
     if (nombre === null) { sinNombre++; continue; }
     if (productos.has(codigo)) repetidos++;
+    if (/[ÃÂ]/.test(fila[indices.nombre] ?? "")) codificacionArreglada++;
     productos.set(codigo, {
       codigo,
       nombre,
-      unidad: valor(fila, "unidad"),
+      unidad: unidad(valor(fila, "unidad")),
       categoria: valor(fila, "categoria"),
       impuesto: numero(fila, "impuesto", codigo),
       costo: numero(fila, "costo", codigo),
@@ -269,6 +306,7 @@ function main() {
     for (const m of numerosInvalidos.slice(0, 10)) console.warn(`    ${m}`);
     if (numerosInvalidos.length > 10) console.warn("    …");
   }
+  if (codificacionArreglada) console.warn(`  ${codificacionArreglada} nombres tenían los acentos mal codificados y se corrigieron.`);
   if (repetidos) console.warn(`  ${repetidos} códigos repetidos en el CSV (quedó la última fila).`);
   console.log("\nAplicala con: npx wrangler d1 migrations apply multienvase-stock-db --local");
 }
