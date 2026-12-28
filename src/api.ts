@@ -1,3 +1,5 @@
+import { olvidarSesion, tokenSesion, type Usuario } from "./sesion";
+
 export type Sucursal = {
   id: number;
   nombre: string;
@@ -23,6 +25,7 @@ export type Conteo = {
   producto_codigo: string;
   cantidad: number;
   costo: number | null;
+  usuario_id: number | null;
   usuario: string | null;
   creado_en: string;
 };
@@ -36,19 +39,45 @@ export class ErrorApi extends Error {
 }
 
 async function pedir<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = tokenSesion();
+  const headers = new Headers(init?.headers);
+  if (token) headers.set("authorization", `Bearer ${token}`);
   let res: Response;
   try {
     // Con señal mala una conexión puede quedar colgada: se corta a los 15 s.
-    res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+    res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(15_000) });
   } catch {
     throw new ErrorApi("Sin conexión. Revisá internet y probá de nuevo.", 0);
   }
   const datos = await res.json().catch(() => null);
   if (!res.ok) {
     const mensaje = (datos as { error?: string } | null)?.error ?? `Error del servidor (${res.status}).`;
+    // Sesión vencida o usuario desactivado: se vuelve a la pantalla de ingreso.
+    // Lo que quedó sin enviar sigue guardado en el celular.
+    if (res.status === 401 && token && token === tokenSesion()) olvidarSesion();
     throw new ErrorApi(mensaje, res.status);
   }
   return datos as T;
+}
+
+const json = (datos: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(datos),
+});
+
+// Sesión
+
+export function iniciarSesion(usuario: string, pin: string): Promise<{ token: string; usuario: Usuario }> {
+  return pedir("/api/sesion", json({ usuario, pin }));
+}
+
+export function obtenerUsuarioActual(): Promise<Usuario> {
+  return pedir("/api/sesion");
+}
+
+export async function cerrarSesionServidor(): Promise<void> {
+  await pedir("/api/sesion", { method: "DELETE" }).catch(() => {});
 }
 
 export function obtenerSucursales(): Promise<Sucursal[]> {
@@ -70,10 +99,13 @@ export type FilaResumen = Producto & {
 };
 
 // desde y hasta: instantes locales; se mandan en UTC como conteos.creado_en.
-export function obtenerResumen(sucursalId: number, desde: Date, hasta: Date): Promise<FilaResumen[]> {
+function rango(sucursalId: number, desde: Date, hasta: Date): URLSearchParams {
   const utc = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
-  const q = new URLSearchParams({ sucursal_id: String(sucursalId), desde: utc(desde), hasta: utc(hasta) });
-  return pedir(`/api/resumen?${q}`);
+  return new URLSearchParams({ sucursal_id: String(sucursalId), desde: utc(desde), hasta: utc(hasta) });
+}
+
+export function obtenerResumen(sucursalId: number, desde: Date, hasta: Date): Promise<FilaResumen[]> {
+  return pedir(`/api/resumen?${rango(sucursalId, desde, hasta)}`);
 }
 
 export function guardarConteo(datos: {
@@ -83,9 +115,31 @@ export function guardarConteo(datos: {
   uuid?: string;
   creado_en?: string; // UTC, "YYYY-MM-DD HH:MM:SS"
 }): Promise<Conteo> {
-  return pedir("/api/conteos", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(datos),
-  });
+  return pedir("/api/conteos", json(datos));
+}
+
+// Productos que no están en el catálogo de Startsoft.
+
+export function guardarNoEncontrado(datos: {
+  uuid: string;
+  sucursal_id: number;
+  codigo: string | null;
+  descripcion: string;
+  cantidad: number;
+  creado_en?: string; // UTC, "YYYY-MM-DD HH:MM:SS"
+}): Promise<{ uuid: string }> {
+  return pedir("/api/no-encontrados", json(datos));
+}
+
+export type NoEncontrado = {
+  id: number;
+  codigo: string | null;
+  descripcion: string;
+  cantidad: number;
+  creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
+  usuario: string | null;
+};
+
+export function obtenerNoEncontrados(sucursalId: number, desde: Date, hasta: Date): Promise<NoEncontrado[]> {
+  return pedir(`/api/no-encontrados?${rango(sucursalId, desde, hasta)}`);
 }

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { obtenerSucursales, type Sucursal } from "./api";
+import { cerrarSesionServidor, obtenerSucursales, obtenerUsuarioActual, type Sucursal } from "./api";
 import { EstadoConexion } from "./EstadoConexion";
 import { PantallaConteo } from "./PantallaConteo";
+import { PantallaIngreso } from "./PantallaIngreso";
 import { PantallaResumen } from "./PantallaResumen";
-import { iniciarSincronizacion } from "./sincronizacion";
+import { actualizarUsuario, olvidarSesion, useUsuario } from "./sesion";
+import { iniciarSincronizacion, sePuedeEnviar, useSincronizacion } from "./sincronizacion";
 import { mensaje } from "./util";
 import "./App.css";
 
@@ -28,9 +30,11 @@ function vistaDelHash(): Vista {
 }
 
 export default function App() {
+  const usuario = useUsuario();
+  const { pendientes } = useSincronizacion();
   const [sucursales, setSucursales] = useState<Sucursal[]>(sucursalesGuardadas);
   const [errorSucursales, setErrorSucursales] = useState<string | null>(null);
-  const [sucursalId, setSucursalId] = useState<number | null>(() => {
+  const [sucursalElegida, setSucursalElegida] = useState<number | null>(() => {
     const guardada = Number(localStorage.getItem(CLAVE_SUCURSAL));
     return guardada > 0 ? guardada : null;
   });
@@ -38,17 +42,24 @@ export default function App() {
 
   useEffect(() => {
     iniciarSincronizacion();
+  }, []);
+
+  // Con sesión: se confirma que siga vigente (y se toman cambios de nombre o rol)
+  // y se bajan las sucursales. Sin conexión alcanza con lo guardado.
+  const usuarioId = usuario?.id;
+  useEffect(() => {
+    if (usuarioId === undefined) return;
+    obtenerUsuarioActual().then(actualizarUsuario).catch(() => {});
     obtenerSucursales()
       .then((lista) => {
         localStorage.setItem(CLAVE_SUCURSALES, JSON.stringify(lista));
         setSucursales(lista);
-        setSucursalId((actual) => (lista.some((s) => s.id === actual) ? actual : null));
+        setErrorSucursales(null);
       })
       .catch((e) => {
-        // Sin conexión alcanza con la lista guardada; solo se avisa si no hay ninguna.
         if (sucursalesGuardadas().length === 0) setErrorSucursales(mensaje(e));
       });
-  }, []);
+  }, [usuarioId]);
 
   useEffect(() => {
     const alCambiar = () => setVista(vistaDelHash());
@@ -56,23 +67,46 @@ export default function App() {
     return () => window.removeEventListener("hashchange", alCambiar);
   }, []);
 
+  if (!usuario) return <PantallaIngreso />;
+
+  // Si todavía no eligió sucursal en este celular, se propone la habitual del usuario.
+  const sucursalId = sucursalElegida ?? usuario.sucursal_id;
+  const sucursal = sucursales.find((s) => s.id === sucursalId);
+  const esAdmin = usuario.rol === "admin";
+  const vistaActual: Vista = esAdmin ? vista : "contar";
+
   function elegirSucursal(id: number | null) {
-    setSucursalId(id);
+    setSucursalElegida(id);
     if (id) localStorage.setItem(CLAVE_SUCURSAL, String(id));
     else localStorage.removeItem(CLAVE_SUCURSAL);
   }
 
-  const sucursal = sucursales.find((s) => s.id === sucursalId);
+  async function salir() {
+    const propios = pendientes.filter(sePuedeEnviar).length;
+    const aviso =
+      propios > 0
+        ? `Tenés ${propios} ${propios === 1 ? "registro" : "registros"} sin enviar. Quedan guardados en el celular y se envían cuando vuelvas a entrar. ¿Salir igual?`
+        : "¿Salir? Para volver a contar vas a necesitar tu usuario y PIN, y conexión a internet.";
+    if (!window.confirm(aviso)) return;
+    await cerrarSesionServidor();
+    olvidarSesion();
+  }
 
   return (
     <div className="app">
       <header className="cabecera">
-        <h1>Conteo de stock</h1>
+        <div className="cabecera-fila">
+          <h1>Conteo de stock</h1>
+          <span className="usuario">
+            {usuario.nombre}
+            <button type="button" className="enlace" onClick={() => void salir()}>Salir</button>
+          </span>
+        </div>
         <label className="campo">
           <span className="etiqueta">Sucursal</span>
           <select
             className="control"
-            value={sucursalId ?? ""}
+            value={sucursal ? sucursal.id : ""}
             onChange={(e) => elegirSucursal(e.target.value ? Number(e.target.value) : null)}
             disabled={sucursales.length === 0}
           >
@@ -84,10 +118,10 @@ export default function App() {
         </label>
         {errorSucursales && <p className="aviso aviso-error">{errorSucursales}</p>}
         <EstadoConexion />
-        {sucursal && (
+        {sucursal && esAdmin && (
           <nav className="pestanas">
-            <a href="#" className="pestana" aria-current={vista === "contar" ? "page" : undefined}>Contar</a>
-            <a href="#resumen" className="pestana" aria-current={vista === "resumen" ? "page" : undefined}>Resumen</a>
+            <a href="#" className="pestana" aria-current={vistaActual === "contar" ? "page" : undefined}>Contar</a>
+            <a href="#resumen" className="pestana" aria-current={vistaActual === "resumen" ? "page" : undefined}>Resumen</a>
           </nav>
         )}
       </header>
@@ -96,7 +130,7 @@ export default function App() {
         <main className="contenido">
           <p className="vacio">Elegí la sucursal donde estás contando para empezar.</p>
         </main>
-      ) : vista === "contar" ? (
+      ) : vistaActual === "contar" ? (
         <PantallaConteo key={sucursal.id} sucursalId={sucursal.id} />
       ) : (
         <PantallaResumen key={sucursal.id} sucursal={sucursal} />

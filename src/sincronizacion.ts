@@ -1,8 +1,9 @@
-// Cada conteo se guarda primero en el celular y después se envía al servidor.
+// Cada conteo (y cada producto no encontrado) se guarda primero en el celular y
+// después se envía al servidor con la sesión de quien lo cargó.
 // Si no hay conexión, queda pendiente y se reintenta al volver la señal,
 // al abrir la app y cada 30 segundos mientras haya pendientes.
 import { useSyncExternalStore } from "react";
-import { ErrorApi, guardarConteo, obtenerCatalogo, type Producto } from "./api";
+import { ErrorApi, guardarConteo, guardarNoEncontrado, obtenerCatalogo, type Producto } from "./api";
 import {
   borrarPendiente,
   contarCatalogo,
@@ -11,6 +12,8 @@ import {
   reemplazarCatalogo,
   type Pendiente,
 } from "./almacen";
+import { invalidarIndice } from "./busqueda";
+import { tokenSesion, usuarioSesion } from "./sesion";
 
 type Estado = {
   pendientes: Pendiente[];
@@ -59,22 +62,44 @@ async function recargarPendientes() {
 let enCurso: Promise<void> | null = null;
 let repetir = false;
 
+// Se puede enviar ahora: no fue rechazado y es del usuario que tiene la sesión abierta
+// (los guardados antes del ingreso con usuario no tienen dueño y se envían con cualquiera).
+export function sePuedeEnviar(p: Pendiente): boolean {
+  const usuario = usuarioSesion();
+  return !p.error && usuario !== null && (p.usuario_id === undefined || p.usuario_id === usuario.id);
+}
+
+function enviar(p: Pendiente): Promise<unknown> {
+  if (p.tipo === "no_encontrado") {
+    return guardarNoEncontrado({
+      uuid: p.uuid,
+      sucursal_id: p.sucursal_id,
+      codigo: p.producto_codigo || null,
+      descripcion: p.producto_nombre,
+      cantidad: p.cantidad,
+      creado_en: p.creado_en,
+    });
+  }
+  return guardarConteo({
+    uuid: p.uuid,
+    sucursal_id: p.sucursal_id,
+    producto_codigo: p.producto_codigo,
+    cantidad: p.cantidad,
+    creado_en: p.creado_en,
+  });
+}
+
 async function enviarPendientes() {
   for (const p of await listarPendientes()) {
-    if (p.error) continue;
+    if (!sePuedeEnviar(p)) continue;
     try {
-      await guardarConteo({
-        uuid: p.uuid,
-        sucursal_id: p.sucursal_id,
-        producto_codigo: p.producto_codigo,
-        cantidad: p.cantidad,
-        creado_en: p.creado_en,
-      });
+      await enviar(p);
       await borrarPendiente(p.uuid);
       emitir({ enLinea: true });
     } catch (e) {
-      // Sin conexión o error del servidor: se corta y se reintenta más tarde.
-      if (!(e instanceof ErrorApi) || e.status === 0 || e.status >= 500) {
+      // Sin conexión, sesión vencida o error del servidor: se corta y se reintenta más
+      // tarde (con la sesión vencida, cuando el usuario vuelva a entrar).
+      if (!(e instanceof ErrorApi) || e.status === 0 || e.status === 401 || e.status >= 500) {
         if (e instanceof ErrorApi && e.status === 0) emitir({ enLinea: false });
         return;
       }
@@ -108,20 +133,49 @@ export function sincronizar(): Promise<void> {
   return enCurso;
 }
 
-export async function registrarConteo(datos: {
+function autor(): Pick<Pendiente, "usuario_id" | "usuario_nombre"> {
+  const u = usuarioSesion();
+  return u ? { usuario_id: u.id, usuario_nombre: u.nombre } : {};
+}
+
+export function registrarConteo(datos: {
   sucursal_id: number;
   producto: Producto;
   cantidad: number;
 }): Promise<{ uuid: string }> {
-  const p: Pendiente = {
+  return registrar({
     uuid: crypto.randomUUID(),
+    tipo: "conteo",
     sucursal_id: datos.sucursal_id,
     producto_codigo: datos.producto.codigo,
     producto_nombre: datos.producto.nombre,
     unidad: datos.producto.unidad,
     cantidad: datos.cantidad,
     creado_en: utcAhora(),
-  };
+    ...autor(),
+  });
+}
+
+export function registrarNoEncontrado(datos: {
+  sucursal_id: number;
+  codigo: string;
+  descripcion: string;
+  cantidad: number;
+}): Promise<{ uuid: string }> {
+  return registrar({
+    uuid: crypto.randomUUID(),
+    tipo: "no_encontrado",
+    sucursal_id: datos.sucursal_id,
+    producto_codigo: datos.codigo.trim(),
+    producto_nombre: datos.descripcion.trim(),
+    unidad: null,
+    cantidad: datos.cantidad,
+    creado_en: utcAhora(),
+    ...autor(),
+  });
+}
+
+async function registrar(p: Pendiente): Promise<{ uuid: string }> {
   await guardarPendiente(p);
   await recargarPendientes();
 
@@ -138,9 +192,11 @@ export async function descartarPendiente(uuid: string) {
 // Catálogo
 
 export async function actualizarCatalogo(): Promise<void> {
+  if (!tokenSesion()) return;
   try {
     const productos = await obtenerCatalogo();
     await reemplazarCatalogo(productos);
+    invalidarIndice();
     const ahora = new Date().toISOString();
     localStorage.setItem(CLAVE_CATALOGO, ahora);
     emitir({ productosEnCatalogo: productos.length, catalogoActualizado: ahora });
@@ -168,13 +224,19 @@ export function iniciarSincronizacion() {
   window.addEventListener("online", alVolver);
   window.addEventListener("offline", () => emitir({ enLinea: false }));
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && estado.pendientes.some((p) => !p.error)) void sincronizar();
+    if (document.visibilityState === "visible" && estado.pendientes.some(sePuedeEnviar)) void sincronizar();
   });
   setInterval(() => {
-    if (estado.pendientes.some((p) => !p.error)) void sincronizar();
+    if (estado.pendientes.some(sePuedeEnviar)) void sincronizar();
   }, 30_000);
 
   void contarCatalogo().then((n) => emitir({ productosEnCatalogo: n }));
   void recargarPendientes().then(() => sincronizar());
+  void actualizarCatalogo();
+}
+
+// Al entrar un usuario: se envía lo suyo que haya quedado pendiente y se baja el catálogo.
+export function alIniciarSesion() {
+  void sincronizar();
   void actualizarCatalogo();
 }

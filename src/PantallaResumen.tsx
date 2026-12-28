@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { obtenerResumen, type FilaResumen, type Sucursal } from "./api";
+import { obtenerNoEncontrados, obtenerResumen, type FilaResumen, type NoEncontrado, type Sucursal } from "./api";
 import { crearXlsx, descargar } from "./excel";
 import { useSincronizacion } from "./sincronizacion";
 import { codigosStartsoft, columnasStartsoft, faltanDatos, HOJA_STARTSOFT } from "./startsoft";
@@ -29,7 +29,7 @@ function nombreArchivo(sucursal: Sucursal, desde: string, hasta: string): string
 
 type Respuesta =
   | { clave: string; tipo: "error"; mensaje: string }
-  | { clave: string; tipo: "listo"; filas: FilaResumen[] };
+  | { clave: string; tipo: "listo"; filas: FilaResumen[]; noEncontrados: NoEncontrado[] };
 
 export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const [desde, setDesde] = useState(hoy);
@@ -48,8 +48,11 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
     let vigente = true;
     const fin = inicioDelDia(hasta);
     fin.setDate(fin.getDate() + 1);
-    obtenerResumen(sucursal.id, inicioDelDia(desde), fin)
-      .then((filas) => vigente && setRespuesta({ clave, tipo: "listo", filas }))
+    Promise.all([
+      obtenerResumen(sucursal.id, inicioDelDia(desde), fin),
+      obtenerNoEncontrados(sucursal.id, inicioDelDia(desde), fin),
+    ])
+      .then(([filas, noEncontrados]) => vigente && setRespuesta({ clave, tipo: "listo", filas, noEncontrados }))
       .catch((e) => vigente && setRespuesta({ clave, tipo: "error", mensaje: mensaje(e) }));
     return () => {
       vigente = false;
@@ -57,6 +60,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   }, [sucursal.id, desde, hasta, rangoValido, clave]);
 
   const filas = estado.tipo === "listo" ? estado.filas : [];
+  const noEncontrados = estado.tipo === "listo" ? estado.noEncontrados : [];
   const totalConteos = filas.reduce((s, f) => s + f.conteos, 0);
   const codigos = codigosStartsoft(sucursal);
   const incompletos = filas.filter(faltanDatos).length;
@@ -83,7 +87,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
 
         {sinEnviar > 0 && (
           <p className="aviso aviso-pendiente">
-            Hay {sinEnviar} {sinEnviar === 1 ? "conteo" : "conteos"} de esta sucursal guardados en el celular que
+            Hay {sinEnviar} {sinEnviar === 1 ? "registro" : "registros"} de esta sucursal guardados en el celular que
             todavía no se enviaron: no aparecen en el resumen ni en el Excel.
           </p>
         )}
@@ -97,7 +101,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
             {estado.mensaje}{" "}
             <button type="button" className="enlace" onClick={() => setRecarga((n) => n + 1)}>Reintentar</button>
           </div>
-        ) : filas.length === 0 ? (
+        ) : filas.length === 0 && noEncontrados.length === 0 ? (
           <p className="vacio">No hay conteos en {sucursal.nombre} para estas fechas.</p>
         ) : (
           <>
@@ -113,29 +117,60 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                 precio de venta cargado: en el Excel esas celdas quedan vacías.
               </p>
             )}
-            <p className="totales">
-              <strong>{filas.length}</strong> {filas.length === 1 ? "producto" : "productos"} ·{" "}
-              {totalConteos} {totalConteos === 1 ? "conteo" : "conteos"}
-            </p>
-            <ul className="lista">
-              {filas.map((f) => (
-                <li key={f.codigo} className="item">
-                  <div className="item-texto">
-                    <p className="item-nombre">{f.nombre}</p>
-                    <p className="item-detalle">
-                      <span className="codigo">{f.codigo}</span>
-                      {" · "}
-                      {f.conteos > 1 ? `${f.conteos} conteos, último ` : ""}
-                      {horaLocal(f.ultimo)}
+            {filas.length === 0 && <p className="vacio">No hay conteos de productos del catálogo para estas fechas.</p>}
+            {filas.length > 0 && (
+              <p className="totales">
+                <strong>{filas.length}</strong> {filas.length === 1 ? "producto" : "productos"} ·{" "}
+                {totalConteos} {totalConteos === 1 ? "conteo" : "conteos"}
+              </p>
+            )}
+            {filas.length > 0 && (
+              <ul className="lista">
+                {filas.map((f) => (
+                  <li key={f.codigo} className="item">
+                    <div className="item-texto">
+                      <p className="item-nombre">{f.nombre}</p>
+                      <p className="item-detalle">
+                        <span className="codigo">{f.codigo}</span>
+                        {" · "}
+                        {f.conteos > 1 ? `${f.conteos} conteos, último ` : ""}
+                        {horaLocal(f.ultimo)}
+                      </p>
+                    </div>
+                    <p className="item-cantidad">
+                      {formatoNumero.format(f.cantidad)}
+                      {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
                     </p>
-                  </div>
-                  <p className="item-cantidad">
-                    {formatoNumero.format(f.cantidad)}
-                    {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
-                  </p>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {noEncontrados.length > 0 && (
+              <section className="seccion">
+                <h2 className="seccion-titulo">
+                  Productos no encontrados ({noEncontrados.length})
+                </h2>
+                <p className="detalle">
+                  No están en el catálogo de Startsoft y no van en el Excel: hay que darlos de alta y cargar su stock
+                  aparte.
+                </p>
+                <ul className="lista">
+                  {noEncontrados.map((n) => (
+                    <li key={n.id} className="item">
+                      <div className="item-texto">
+                        <p className="item-nombre">{n.descripcion}</p>
+                        <p className="item-detalle">
+                          {n.codigo && <><span className="codigo">{n.codigo}</span>{" · "}</>}
+                          {n.usuario ?? "sin usuario"} · {horaLocal(n.creado_en)}
+                        </p>
+                      </div>
+                      <p className="item-cantidad">{formatoNumero.format(n.cantidad)}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </>
         )}
       </main>

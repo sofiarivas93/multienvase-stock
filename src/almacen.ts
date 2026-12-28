@@ -1,16 +1,23 @@
 // Datos guardados en el celular (IndexedDB) para trabajar sin conexión:
 // - productos: copia del catálogo, para buscar códigos sin internet.
-// - pendientes: conteos que todavía no llegaron al servidor.
+// - pendientes: conteos y productos no encontrados que todavía no llegaron al servidor.
 import type { Producto } from "./api";
 
 export type Pendiente = {
   uuid: string;
+  // Sin tipo: conteo (los guardados antes de que existieran los no encontrados).
+  tipo?: "conteo" | "no_encontrado";
   sucursal_id: number;
+  // Conteo: código del catálogo. No encontrado: el código leído o tipeado ("" si no hay).
   producto_codigo: string;
+  // Conteo: nombre del producto. No encontrado: la descripción que escribió el empleado.
   producto_nombre: string;
   unidad: string | null;
   cantidad: number;
   creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
+  // Quién lo cargó: solo se envía con la sesión de ese usuario.
+  usuario_id?: number;
+  usuario_nombre?: string;
   error?: string; // el servidor lo rechazó: no se reintenta
 };
 
@@ -54,6 +61,10 @@ async function usar<T>(
 
 export function buscarEnCatalogo(codigo: string): Promise<Producto | undefined> {
   return usar<Producto>("productos", "readonly", (s) => s.get(codigo));
+}
+
+export async function todosLosProductos(): Promise<Producto[]> {
+  return (await usar<Producto[]>("productos", "readonly", (s) => s.getAll())) ?? [];
 }
 
 export async function contarCatalogo(): Promise<number> {

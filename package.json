@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "importar:productos": "node scripts/importar-productos.ts"
+    "importar:productos": "node scripts/importar-productos.ts",
+    "crear:usuario": "node scripts/crear-usuario.ts"
   },
   "dependencies": {
     "barcode-detector": "^3.2.6",
