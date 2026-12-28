@@ -55,7 +55,7 @@ Un único Cloudflare Worker sirve la app y la API (`wrangler.jsonc`):
 
 Modelo de datos (`migrations/`):
 - `sucursales`: las 4 sucursales, cargadas con IDs fijos, con sus códigos de sucursal y depósito en Startsoft (TEXT; cargados en 0010: Depósito 05, Salón Mariano 07, Show room 02, Abasto 06, el mismo valor como sucursal y depósito).
-- `productos`: la clave es el `codigo` de Startsoft (TEXT). `impuesto` (10 o 5), `costo` y `precio_venta` son para el Excel de ajuste. Desde 0009: `codigo_barras` (opcional, indexado) y `costo_corregido` (+ `_en`, `_por`).
+- `productos`: la clave es el `codigo` de Startsoft (TEXT). `impuesto` (10 o 5), `costo` y `precio_venta` son para el Excel de ajuste. Desde 0009: `codigo_barras` (opcional, indexado) y `costo_corregido` (+ `_en`, `_por`). En 0011 se cargó la lista 2026 de Startsoft (3627 productos) y se borraron los que ya no estaban, salvo los que tienen conteos (la clave foránea de `conteos` lo impide). El importador y Admin > Productos solo hacen upsert: no borran nada.
 - `usuarios` (rol `empleado` o `admin`, sucursal habitual, intentos y bloqueo) y `sesiones` (hash del token y vencimiento).
 - `conteos`: registros de conteo que solo se agregan (`sucursal_id`, `producto_codigo`, `cantidad`, `usuario_id` y `usuario` —el nombre— desde la sesión, `costo` opcional, y la fecha en `creado_en`). `uuid`, con índice único, sirve para que un conteo reenviado desde el celular no se duplique; los conteos anteriores a la migración 0002 lo tienen en NULL.
 - `no_encontrados`: lo que se encontró en la sucursal pero no está en el catálogo (`codigo` opcional, `descripcion`, `cantidad`, `usuario_id`, `uuid` único).
