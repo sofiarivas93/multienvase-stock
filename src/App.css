@@ -1536,3 +1536,50 @@ li + li > .item-boton {
   padding: 0;
   font-size: 14px;
 }
+
+/* Etiqueta «Tipo de venta» (Figma): unidad, kilo o paquete */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.pill-unidad {
+  background: #e9edff;
+  color: #24358d;
+}
+
+.pill-kilo {
+  background: #e2f4eb;
+  color: #12583e;
+}
+
+.pill-paquete {
+  background: #fdebdd;
+  color: #85421e;
+}
+
+.pill-otra {
+  background: var(--superficie-suave);
+  color: var(--texto-suave);
+}
+
+.item-detalle-pill,
+.detalle-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.item-boton .item-detalle-pill {
+  display: flex;
+  margin-top: 4px;
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { obtenerRegistros, type Registro } from "./api";
 import { elegirZona, useJornada } from "./jornada";
+import { PillUnidad } from "./PillUnidad";
 import { pedirRecarga } from "./recarga";
 import { useUsuario } from "./sesion";
 import { anularRegistro, esAnulacion, useSincronizacion } from "./sincronizacion";
@@ -187,10 +188,8 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
                   {f.comentario && <p className="comentario">«{f.comentario}»</p>}
                 </div>
                 <div className="item-derecha">
-                  <p className="item-cantidad">
-                    {formatoNumero.format(f.cantidad)}
-                    {f.unidad && <span className="item-unidad"> {f.unidad}</span>}
-                  </p>
+                  <p className="item-cantidad">{formatoNumero.format(f.cantidad)}</p>
+                  <PillUnidad unidad={f.unidad} />
                   {f.uuid && motivoNoAnular(f, esAdmin) && (
                     <span className="item-unidad">{motivoNoAnular(f, esAdmin)}</span>
                   )}

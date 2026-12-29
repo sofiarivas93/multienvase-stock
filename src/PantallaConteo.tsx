@@ -11,6 +11,7 @@ import {
   anularRegistro, esAnulacion, registrarConteo, registrarNoEncontrado, useSincronizacion, type Lugar,
 } from "./sincronizacion";
 import { formatoNumero, mensaje } from "./util";
+import { PillUnidad } from "./PillUnidad";
 import { VistaListado } from "./VistaListado";
 
 // El botón de escanear con la cámara está oculto por ahora: se busca escribiendo el código
@@ -479,9 +480,9 @@ function Contador({ lugar }: { lugar: Lugar }) {
                           <button type="button" className="item item-boton" onClick={() => elegir(p)}>
                             <span className="item-texto">
                               <span className="item-nombre">{p.nombre}</span>
-                              <span className="item-detalle">
+                              <span className="item-detalle item-detalle-pill">
                                 <span className="codigo">{p.codigo}</span>
-                                {p.unidad && <> · {p.unidad}</>}
+                                <PillUnidad unidad={p.unidad} />
                               </span>
                             </span>
                           </button>
@@ -512,9 +513,9 @@ function Contador({ lugar }: { lugar: Lugar }) {
                 <button type="button" className="enlace" onClick={volverABuscar}>Cambiar</button>
               </div>
               <p className="nombre">{modo.producto.nombre}</p>
-              <p className="detalle">
-                Unidad: <strong>{modo.producto.unidad ?? "sin unidad"}</strong>
-                {modo.producto.categoria && <> · {modo.producto.categoria}</>}
+              <p className="detalle detalle-pill">
+                {modo.producto.unidad ? <PillUnidad unidad={modo.producto.unidad} /> : "Sin unidad"}
+                {modo.producto.categoria && <span>{modo.producto.categoria}</span>}
               </p>
             </div>
             {campoCantidad(modo.producto.unidad)}
