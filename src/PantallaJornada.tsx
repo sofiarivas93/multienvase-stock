@@ -4,6 +4,7 @@ import {
   obtenerTablero, obtenerUsuarios, obtenerZonas, renombrarZona, type AccionZona, type Jornada, type Sucursal, type Zona,
   type ZonaTablero,
 } from "./api";
+import { normalizar } from "./busqueda";
 import { actualizarJornada } from "./jornada";
 import type { Usuario } from "./sesion";
 import { mensaje } from "./util";
@@ -91,7 +92,17 @@ export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
 
   return (
     <main className="contenido">
-      {errorAccion && <p className="aviso aviso-error" role="alert">{errorAccion}</p>}
+      {errorAccion && (
+        // Se muestra arriba: se desplaza hasta el aviso para que se vea aunque el botón esté más abajo.
+        <p
+          key={errorAccion}
+          ref={(el) => el?.scrollIntoView({ block: "nearest", behavior: "smooth" })}
+          className="aviso aviso-error"
+          role="alert"
+        >
+          {errorAccion}
+        </p>
+      )}
       {d.jornada ? (
         <Tablero d={d} jornada={d.jornada} ocupado={ocupado} hacer={hacer} sucursal={sucursal} />
       ) : (
@@ -101,16 +112,32 @@ export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
   );
 }
 
-// Pide el nombre nuevo de una zona y lo guarda. Sin cambios o con «Cancelar» no hace nada.
-function cambiarNombre(hacer: Props["hacer"], id: number, actual: string) {
-  const nuevo = window.prompt("Nuevo nombre de la zona:", actual)?.trim().replace(/\s+/g, " ");
-  if (!nuevo || nuevo === actual) return;
-  void hacer(() => renombrarZona(id, nuevo));
+const NOMBRE_REPETIDO = "Nombre repetido. Hay otra zona con el mismo nombre.";
+
+// Otra zona de la sucursal con el mismo nombre, sin contar mayúsculas, acentos ni signos.
+// El servidor hace la misma comprobación; acá es para avisar sin esperar la respuesta.
+function repetido(zonas: Zona[], nombre: string, salvoId: number | null = null): boolean {
+  const clave = normalizar(nombre);
+  return zonas.some((z) => z.id !== salvoId && normalizar(z.nombre) === clave);
 }
 
-function BotonCambiarNombre({ hacer, ocupado, id, nombre }: Pick<Props, "hacer" | "ocupado"> & { id: number; nombre: string }) {
+// Pide el nombre nuevo de una zona y lo guarda. Sin cambios o con «Cancelar» no hace nada.
+function cambiarNombre(hacer: Props["hacer"], zonas: Zona[], id: number, actual: string) {
+  const nuevo = window.prompt("Nuevo nombre de la zona:", actual)?.trim().replace(/\s+/g, " ");
+  if (!nuevo || nuevo === actual) return;
+  void hacer(async () => {
+    if (repetido(zonas, nuevo, id)) throw new Error(NOMBRE_REPETIDO);
+    await renombrarZona(id, nuevo);
+  });
+}
+
+function BotonCambiarNombre({ hacer, ocupado, zonas, id, nombre }: Pick<Props, "hacer" | "ocupado"> & {
+  zonas: Zona[];
+  id: number;
+  nombre: string;
+}) {
   return (
-    <button type="button" className="enlace" disabled={ocupado} onClick={() => cambiarNombre(hacer, id, nombre)}>
+    <button type="button" className="enlace" disabled={ocupado} onClick={() => cambiarNombre(hacer, zonas, id, nombre)}>
       Cambiar nombre
     </button>
   );
@@ -123,31 +150,46 @@ type Props = {
   sucursal: Sucursal;
 };
 
-function AgregarZona({ sucursal, ocupado, hacer, alCrear }: Omit<Props, "d"> & { alCrear?: (z: Zona) => Promise<unknown> }) {
+function AgregarZona({ sucursal, ocupado, hacer, zonas, alCrear }: Omit<Props, "d"> & {
+  zonas: Zona[];
+  alCrear?: (z: Zona) => Promise<unknown>;
+}) {
   const [nombre, setNombre] = useState("");
+  const [aviso, setAviso] = useState<string | null>(null);
   return (
-    <form
-      className="fila"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const n = nombre.trim();
-        if (!n) return;
-        void hacer(async () => {
-          const z = await crearZona(sucursal.id, n);
-          await alCrear?.(z);
-          setNombre("");
-        });
-      }}
-    >
-      <input
-        className="control"
-        value={nombre}
-        onChange={(e) => setNombre(e.target.value)}
-        placeholder="Nueva zona, ej.: Pasillo 3"
-        maxLength={60}
-      />
-      <button type="submit" className="boton boton-chico" disabled={!nombre.trim() || ocupado}>Agregar</button>
-    </form>
+    <>
+      <form
+        className="fila"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = nombre.trim().replace(/\s+/g, " ");
+          if (!n) return;
+          if (repetido(zonas, n)) {
+            setAviso(NOMBRE_REPETIDO);
+            return;
+          }
+          void hacer(async () => {
+            const z = await crearZona(sucursal.id, n);
+            await alCrear?.(z);
+            setNombre("");
+          });
+        }}
+      >
+        <input
+          className="control"
+          value={nombre}
+          onChange={(e) => {
+            setNombre(e.target.value);
+            setAviso(null);
+          }}
+          placeholder="Nueva zona, ej.: Pasillo 3"
+          maxLength={60}
+          aria-invalid={aviso ? true : undefined}
+        />
+        <button type="submit" className="boton boton-chico" disabled={!nombre.trim() || ocupado}>Agregar</button>
+      </form>
+      {aviso && <p className="aviso aviso-error" role="alert">{aviso}</p>}
+    </>
   );
 }
 
@@ -212,7 +254,7 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
                   />
                   <span className="item-nombre">{z.nombre}</span>
                 </label>
-                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} id={z.id} nombre={z.nombre} />
+                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} zonas={d.zonas} id={z.id} nombre={z.nombre} />
                 {seleccion.has(z.id) && (
                   <ElegirResponsable
                     usuarios={d.usuarios}
@@ -226,6 +268,7 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
         )}
         <AgregarZona
           sucursal={sucursal}
+          zonas={d.zonas}
           ocupado={ocupado}
           hacer={hacer}
           alCrear={async (z) => {
@@ -253,18 +296,76 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
   );
 }
 
+// Pregunta antes de cerrar o reabrir una zona. Es un <dialog> modal: Esc o «Cancelar» lo cierran.
+function ConfirmarZona({ z, accion, onCancelar, onConfirmar }: {
+  z: ZonaTablero;
+  accion: "cerrar" | "reabrir";
+  onCancelar: () => void;
+  onConfirmar: () => void;
+}) {
+  const cerrar = accion === "cerrar";
+  const estado = cerrar ? (z.conteos > 0 ? "Zona en conteo" : "Zona sin empezar") : "Zona cerrada";
+  const texto = !cerrar
+    ? "La zona volverá a estar disponible para contar. Los conteos registrados se conservan."
+    : z.conteos > 0
+      ? `La zona se marcará como cerrada y ya no se podrán registrar conteos. Los ${z.conteos} conteos registrados se conservan.`
+      : "La zona se marcará como cerrada sin registrar conteos.";
+  return (
+    <dialog
+      ref={(el) => {
+        if (el && !el.open) el.showModal();
+      }}
+      className={`dialogo ${cerrar ? "dialogo-cerrar" : "dialogo-reabrir"}`}
+      aria-labelledby="dialogo-titulo"
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancelar();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancelar(); // toque fuera del cuadro
+      }}
+    >
+      <div className="dialogo-cuerpo">
+        <p className="dialogo-estado">{estado}</p>
+        <h2 id="dialogo-titulo" className="dialogo-titulo">{cerrar ? "¿Cerrar conteo?" : "¿Reabrir conteo?"}</h2>
+        <p className="dialogo-zona">{z.nombre}</p>
+        <p className="dialogo-texto">{texto}</p>
+        <div className="dialogo-botones">
+          <button type="button" className="boton boton-chico dialogo-cancelar" onClick={onCancelar}>
+            Cancelar
+          </button>
+          <button type="button" className="boton boton-chico dialogo-confirmar" onClick={onConfirmar}>
+            {cerrar ? "Cerrar conteo" : "Reabrir conteo"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jornada }) {
   const abierta = jornada.estado === "abierta";
   const cerradas = d.zonasJornada.filter((z) => z.cerrada_en).length;
   const totalConteos = d.zonasJornada.reduce((s, z) => s + z.conteos, 0);
   const fuera = d.zonas.filter((z) => !d.zonasJornada.some((zj) => zj.zona_id === z.id));
   const [zonaNueva, setZonaNueva] = useState("");
+  const [confirmar, setConfirmar] = useState<{ z: ZonaTablero; accion: "cerrar" | "reabrir" } | null>(null);
 
   const zona = (z: ZonaTablero, accion: AccionZona, usuarioId?: number | null) =>
     hacer(() => accionZona(jornada.id, z.zona_id, accion, usuarioId));
 
   return (
     <>
+      {confirmar && (
+        <ConfirmarZona
+          {...confirmar}
+          onCancelar={() => setConfirmar(null)}
+          onConfirmar={() => {
+            setConfirmar(null);
+            void zona(confirmar.z, confirmar.accion);
+          }}
+        />
+      )}
       <div className="tarjeta">
         <div className="tarjeta-cabecera">
           <span className="etiqueta">{abierta ? "Jornada abierta" : "Jornada en revisión"}</span>
@@ -317,15 +418,15 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jo
                   onCambiar={(u) => void zona(z, "asignar", u)}
                   disabled={ocupado}
                 />
-                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} id={z.zona_id} nombre={z.nombre} />
+                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} zonas={d.zonas} id={z.zona_id} nombre={z.nombre} />
                 {abierta && !z.cerrada_en && (
-                  <button type="button" className="enlace" disabled={ocupado} onClick={() => void zona(z, "cerrar")}>
-                    Cerrar
+                  <button type="button" className="enlace" disabled={ocupado} onClick={() => setConfirmar({ z, accion: "cerrar" })}>
+                    Cerrar conteo
                   </button>
                 )}
                 {z.cerrada_en && (
-                  <button type="button" className="enlace" disabled={ocupado} onClick={() => void zona(z, "reabrir")}>
-                    Reabrir
+                  <button type="button" className="enlace" disabled={ocupado} onClick={() => setConfirmar({ z, accion: "reabrir" })}>
+                    Reabrir conteo
                   </button>
                 )}
               </div>
@@ -360,6 +461,7 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jo
           )}
           <AgregarZona
             sucursal={sucursal}
+            zonas={d.zonas}
             ocupado={ocupado}
             hacer={hacer}
             alCrear={(z) => agregarZonaAJornada(jornada.id, z.id, null)}

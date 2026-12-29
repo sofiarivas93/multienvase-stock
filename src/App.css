@@ -864,3 +864,78 @@ li + li > .item-boton {
     border-color: #ddd;
   }
 }
+
+/* Confirmación de cerrar o reabrir una zona */
+
+.dialogo {
+  width: min(92vw, 400px);
+  padding: 0;
+  border: 1px solid var(--borde);
+  border-radius: 16px;
+  background: var(--superficie);
+  color: var(--texto);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.dialogo::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.dialogo-cuerpo {
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+}
+
+.dialogo-estado {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.dialogo-cerrar .dialogo-estado {
+  color: var(--pendiente-texto);
+}
+
+.dialogo-reabrir .dialogo-estado {
+  color: var(--acento);
+}
+
+.dialogo-titulo {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+.dialogo-zona {
+  margin: 4px 0 0;
+  color: var(--texto-suave);
+}
+
+.dialogo-texto {
+  margin: 16px 0 20px;
+  color: var(--texto-suave);
+}
+
+.dialogo-botones {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.dialogo-botones .boton {
+  width: 100%;
+  padding: 0 10px;
+}
+
+.dialogo-cancelar {
+  background: var(--sin-conexion-fondo);
+  color: var(--texto);
+  border: 1px solid var(--borde);
+}
+
+.dialogo-cerrar .dialogo-confirmar {
+  background: var(--pendiente-fondo);
+  color: var(--pendiente-texto);
+  border: 1px solid color-mix(in srgb, var(--pendiente-texto) 35%, transparent);
+}

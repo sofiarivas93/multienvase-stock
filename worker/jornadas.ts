@@ -128,6 +128,23 @@ export async function listarZonas(url: URL, env: Env): Promise<Response> {
   return Response.json(results);
 }
 
+const NOMBRE_REPETIDO = "Nombre repetido. Hay otra zona con el mismo nombre.";
+
+// Para comparar nombres de zona: sin mayúsculas, acentos ni signos ("Pasillo 1" = "pasillo-1").
+// Es la misma regla que usa el celular (normalizar de src/busqueda.ts).
+function claveNombre(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// ¿Hay otra zona activa de la sucursal con el mismo nombre?
+async function nombreRepetido(env: Env, sucursalId: number, nombre: string, salvoId: number | null): Promise<boolean> {
+  const { results } = await env.DB.prepare("SELECT id, nombre FROM zonas WHERE sucursal_id = ? AND activa = 1")
+    .bind(sucursalId)
+    .all<{ id: number; nombre: string }>();
+  const clave = claveNombre(nombre);
+  return results.some((z) => z.id !== salvoId && claveNombre(z.nombre) === clave);
+}
+
 export async function crearZona(request: Request, env: Env): Promise<Response> {
   const b = await leerJson(request);
   if (b instanceof Response) return b;
@@ -138,6 +155,7 @@ export async function crearZona(request: Request, env: Env): Promise<Response> {
   if (!(await env.DB.prepare("SELECT id FROM sucursales WHERE id = ?").bind(sucursalId).first())) {
     return error(`No existe la sucursal ${sucursalId}.`, 400);
   }
+  if (await nombreRepetido(env, sucursalId, nombre, null)) return error(NOMBRE_REPETIDO, 409);
   // Si existía dada de baja, se reactiva.
   const zona = await env.DB.prepare(
     `INSERT INTO zonas (sucursal_id, nombre) VALUES (?, ?)
@@ -160,17 +178,12 @@ export async function renombrarZona(id: number, request: Request, env: Env): Pro
     .bind(id)
     .first<{ sucursal_id: number }>();
   if (!zona) return error("No existe esa zona.", 404);
-  const otra = await env.DB.prepare("SELECT id, activa FROM zonas WHERE sucursal_id = ? AND nombre = ? AND id <> ?")
+  if (await nombreRepetido(env, zona.sucursal_id, nombre, id)) return error(NOMBRE_REPETIDO, 409);
+  // La base no admite dos zonas con el mismo nombre exacto, aunque una esté dada de baja.
+  const baja = await env.DB.prepare("SELECT id FROM zonas WHERE sucursal_id = ? AND nombre = ? AND id <> ?")
     .bind(zona.sucursal_id, nombre, id)
-    .first<{ id: number; activa: number }>();
-  if (otra) {
-    return error(
-      otra.activa
-        ? `Ya hay otra zona que se llama «${nombre}» en esta sucursal.`
-        : `Ya hubo una zona «${nombre}» que se dio de baja. Elegí otro nombre.`,
-      409,
-    );
-  }
+    .first();
+  if (baja) return error(`Ya hubo una zona «${nombre}» que se dio de baja. Elegí otro nombre.`, 409);
   const r = await env.DB.prepare("UPDATE zonas SET nombre = ? WHERE id = ? RETURNING id, nombre").bind(nombre, id).first();
   return Response.json(r);
 }
