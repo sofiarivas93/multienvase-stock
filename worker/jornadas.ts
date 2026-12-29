@@ -74,9 +74,20 @@ async function zonasDeJornada(env: Env, jornadaId: number): Promise<ZonaDeJornad
   });
 }
 
+// Un empleado solo trabaja en las zonas que tiene asignadas; administración, en todas.
+const ZONA_NO_ASIGNADA = "Esa zona no está asignada a vos. Pedile a administración que te la asigne.";
+
+async function puedeUsarZona(env: Env, jornadaId: number, zonaId: number, usuario: Usuario): Promise<boolean> {
+  if (usuario.rol === "admin") return true;
+  return !!(await env.DB.prepare(
+    "SELECT 1 FROM jornada_zona_usuarios WHERE jornada_id = ? AND zona_id = ? AND usuario_id = ?"
+  ).bind(jornadaId, zonaId, usuario.id).first());
+}
+
 // GET /api/jornada-activa?sucursal_id=: la jornada abierta o en revisión de la
-// sucursal y sus zonas. El celular la guarda para poder contar sin conexión.
-export async function jornadaActiva(url: URL, env: Env): Promise<Response> {
+// sucursal y sus zonas (al empleado, solo las suyas). El celular la guarda para poder
+// contar sin conexión.
+export async function jornadaActiva(url: URL, env: Env, usuario: Usuario): Promise<Response> {
   const sucursalId = idEntero(url.searchParams.get("sucursal_id"));
   if (!sucursalId) return error("sucursal_id es obligatorio y debe ser un número entero.", 400);
   const jornada = await env.DB.prepare(
@@ -84,7 +95,11 @@ export async function jornadaActiva(url: URL, env: Env): Promise<Response> {
   )
     .bind(sucursalId)
     .first<Jornada>();
-  return Response.json({ jornada, zonas: jornada ? await zonasDeJornada(env, jornada.id) : [] });
+  const zonas = jornada ? await zonasDeJornada(env, jornada.id) : [];
+  return Response.json({
+    jornada,
+    zonas: usuario.rol === "admin" ? zonas : zonas.filter((z) => z.responsables.some((r) => r.id === usuario.id)),
+  });
 }
 
 // Valida dónde va un conteo o un no encontrado y decide su ronda. Devuelve un
@@ -95,6 +110,7 @@ export async function ubicarRegistro(
   jornadaIdCrudo: unknown,
   zonaIdCrudo: unknown,
   creadoEn: string | null,
+  usuario: Usuario,
 ): Promise<{ jornada_id: number; zona_id: number; ronda: number } | Response> {
   const jornadaId = idEntero(jornadaIdCrudo);
   const zonaId = idEntero(zonaIdCrudo);
@@ -126,6 +142,7 @@ export async function ubicarRegistro(
     .bind(jornadaId, zonaId)
     .first<{ ronda: number; ronda_desde: string; cerrada_en: string | null; nombre: string }>();
   if (!jz) return error("Esa zona no es parte de la jornada.", 400);
+  if (!(await puedeUsarZona(env, jornadaId, zonaId, usuario))) return error(ZONA_NO_ASIGNADA, 403);
   if (jz.cerrada_en && despuesDe(jz.cerrada_en)) {
     return error(
       `La zona «${jz.nombre}» se cerró a las ${horaPy(jz.cerrada_en)}. Si falta contar algo, pedí a administración que la reabra.`,
@@ -392,6 +409,7 @@ export async function accionZona(
     .bind(jornada.id, zonaId)
     .first<{ cerrada_en: string | null }>();
   if (!jz) return error("Esa zona no es parte de la jornada.", 404);
+  if (!(await puedeUsarZona(env, jornada.id, zonaId, usuario))) return error(ZONA_NO_ASIGNADA, 403);
 
   let consulta: D1PreparedStatement | D1PreparedStatement[];
   if (accion === "cerrar") {
@@ -477,6 +495,7 @@ export async function listadoZona(jornada: Jornada, zonaId: number, env: Env, us
     .bind(jornada.id, zonaId)
     .first<{ nombre: string; cerrada_en: string | null; sucursal: string }>();
   if (!zona) return error("Esa zona no es parte de la jornada.", 404);
+  if (!(await puedeUsarZona(env, jornada.id, zonaId, usuario))) return error(ZONA_NO_ASIGNADA, 403);
   if (usuario.rol !== "admin" && !zona.cerrada_en) {
     return error("El listado se puede ver cuando la zona está cerrada.", 403);
   }

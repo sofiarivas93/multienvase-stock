@@ -88,7 +88,7 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
       </main>
     );
   }
-  const { jornada, zonas } = activa;
+  const { jornada, zonas: todas } = activa;
   if (!jornada) {
     return (
       <main className="contenido">
@@ -108,8 +108,23 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
     );
   }
 
-  // Primero las zonas asignadas a quien cuenta.
-  const esMia = (z: (typeof zonas)[number]) => responsablesDe(z).some((r) => r.id === usuario?.id);
+  // El empleado ve solo las zonas que tiene asignadas (el servidor ya las filtra; esto cubre
+  // una jornada guardada en el celular antes del cambio). Administración ve todas, primero las suyas.
+  const esMia = (z: (typeof todas)[number]) => responsablesDe(z).some((r) => r.id === usuario?.id);
+  const esAdmin = usuario?.rol === "admin";
+  const zonas = esAdmin ? todas : todas.filter(esMia);
+  if (zonas.length === 0) {
+    return (
+      <main className="contenido">
+        <p className="vacio">
+          {esAdmin
+            ? `La jornada «${jornada.nombre}» todavía no tiene zonas. Agregalas en la pestaña Jornada.`
+            : `No tenés zonas asignadas en la jornada «${jornada.nombre}». Pedile a administración que te asigne una.`}
+        </p>
+        <button type="button" className="enlace" onClick={() => void actualizarJornada(sucursalId)}>Volver a revisar</button>
+      </main>
+    );
+  }
   const ordenadas = [...zonas].sort((a, b) => Number(esMia(b)) - Number(esMia(a)));
   const zona = zonas.find((z) => z.zona_id === zonaId) ?? null;
 
@@ -142,7 +157,7 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
             {ordenadas.map((z) => (
               <option key={z.zona_id} value={z.zona_id}>
                 {z.nombre}
-                {esMia(z) ? " (asignada a vos)" : ""}
+                {esAdmin && esMia(z) ? " (asignada a vos)" : ""}
                 {z.cerrada_en ? " · cerrada" : ""}
               </option>
             ))}

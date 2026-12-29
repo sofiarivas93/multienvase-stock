@@ -153,7 +153,7 @@ async function crearConteo(request: Request, env: Env, usuario: Usuario): Promis
   const [haySucursal, producto] = await Promise.all([existeSucursal(env, b.sucursal_id), buscarProducto(env, codigo)]);
   if (!haySucursal) return error(`No existe la sucursal ${b.sucursal_id}.`, 400);
   if (!producto) return error(`No existe el producto con código ${codigo}.`, 400);
-  const lugar = await ubicarRegistro(env, b.sucursal_id as number, b.jornada_id, b.zona_id, creadoEn);
+  const lugar = await ubicarRegistro(env, b.sucursal_id as number, b.jornada_id, b.zona_id, creadoEn, usuario);
   if (lugar instanceof Response) return lugar;
 
   // Quién contó sale de la sesión, no de lo que mande el celular.
@@ -198,7 +198,7 @@ async function crearNoEncontrado(request: Request, env: Env, usuario: Usuario): 
     return Response.json({ uuid }, { status: 200 }); // reenvío
   }
   if (!(await existeSucursal(env, b.sucursal_id))) return error(`No existe la sucursal ${b.sucursal_id}.`, 400);
-  const lugar = await ubicarRegistro(env, b.sucursal_id as number, b.jornada_id, b.zona_id, creadoEn);
+  const lugar = await ubicarRegistro(env, b.sucursal_id as number, b.jornada_id, b.zona_id, creadoEn, usuario);
   if (lugar instanceof Response) return lugar;
 
   const codigo = typeof b.codigo === "string" && b.codigo.trim() !== "" ? b.codigo.trim().slice(0, 100) : null;
@@ -468,7 +468,7 @@ export default {
     }
 
     // Zonas y jornadas
-    if (pathname === "/api/jornada-activa" && method === "GET") return jornadaActiva(url, env);
+    if (pathname === "/api/jornada-activa" && method === "GET") return jornadaActiva(url, env, usuario);
 
     const matchJornada = pathname.match(/^\/api\/jornadas\/(\d+)(\/.*)?$/);
     if (matchJornada) {
