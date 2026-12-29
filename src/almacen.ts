@@ -20,6 +20,7 @@ export type Pendiente = {
   producto_nombre: string;
   unidad: string | null;
   cantidad: number;
+  comentario?: string; // conteo: comentario opcional (averiado, caja rota…)
   creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
   // Quién lo cargó: solo se envía con la sesión de ese usuario.
   usuario_id?: number;

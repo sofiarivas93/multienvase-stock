@@ -110,6 +110,9 @@ async function existeSucursal(env: Env, id: unknown): Promise<boolean> {
   return (await env.DB.prepare("SELECT id FROM sucursales WHERE id = ?").bind(id).first()) !== null;
 }
 
+// Largo máximo del comentario de un conteo (el celular corta en el mismo largo).
+const COMENTARIO_MAX = 300;
+
 async function crearConteo(request: Request, env: Env, usuario: Usuario): Promise<Response> {
   const b = await leerJson(request);
   if (b instanceof Response) return b;
@@ -126,13 +129,18 @@ async function crearConteo(request: Request, env: Env, usuario: Usuario): Promis
   if (b.costo !== undefined && b.costo !== null && (!esNumero(b.costo) || b.costo < 0)) {
     return error("costo debe ser un número mayor o igual a 0.", 400);
   }
+  if (b.comentario !== undefined && b.comentario !== null && typeof b.comentario !== "string") {
+    return error("comentario debe ser texto.", 400);
+  }
+  // Opcional: vacío o solo espacios se guarda como NULL.
+  const comentario = typeof b.comentario === "string" ? b.comentario.trim().slice(0, COMENTARIO_MAX) || null : null;
   const uuid = validarUuid(b.uuid, false);
   if (esError(uuid)) return error(uuid.error, 400);
   const creadoEn = validarCreadoEn(b.creado_en);
   if (esError(creadoEn)) return error(creadoEn.error, 400);
 
   const COLUMNAS =
-    "id, uuid, sucursal_id, jornada_id, zona_id, ronda, producto_codigo, cantidad, costo, usuario_id, usuario, creado_en";
+    "id, uuid, sucursal_id, jornada_id, zona_id, ronda, producto_codigo, cantidad, costo, comentario, usuario_id, usuario, creado_en";
 
   // Un reenvío (uuid ya guardado) se contesta con lo guardado, aunque la zona ya se
   // haya cerrado después: el conteo había llegado a tiempo.
@@ -150,14 +158,14 @@ async function crearConteo(request: Request, env: Env, usuario: Usuario): Promis
 
   // Quién contó sale de la sesión, no de lo que mande el celular.
   const creado = await env.DB.prepare(
-    `INSERT INTO conteos (sucursal_id, jornada_id, zona_id, ronda, producto_codigo, cantidad, costo, usuario_id, usuario, uuid, creado_en)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+    `INSERT INTO conteos (sucursal_id, jornada_id, zona_id, ronda, producto_codigo, cantidad, costo, comentario, usuario_id, usuario, uuid, creado_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
      ON CONFLICT(uuid) DO NOTHING
      RETURNING ${COLUMNAS}`
   )
     .bind(
       b.sucursal_id, lugar.jornada_id, lugar.zona_id, lugar.ronda, producto.codigo, b.cantidad, b.costo ?? null,
-      usuario.id, usuario.nombre, uuid, creadoEn,
+      comentario, usuario.id, usuario.nombre, uuid, creadoEn,
     )
     .first();
   if (creado) return Response.json(creado, { status: 201 });
@@ -230,6 +238,7 @@ async function resumen(url: URL, env: Env): Promise<Response> {
             ROUND(SUM(c.cantidad), 3) AS cantidad,
             COUNT(*) AS conteos,
             COUNT(DISTINCT c.zona_id) AS zonas,
+            COUNT(c.comentario) AS comentarios,
             MAX(c.creado_en) AS ultimo,
             e.cantidad AS sistema
        FROM conteos c
@@ -321,7 +330,7 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
   const pn = parte("n", "", []);
 
   const conteos =
-    `SELECT 'conteo' AS tipo, c.id, c.uuid, c.producto_codigo AS codigo, p.nombre, p.unidad, c.cantidad,
+    `SELECT 'conteo' AS tipo, c.id, c.uuid, c.producto_codigo AS codigo, p.nombre, p.unidad, c.cantidad, c.comentario,
             c.creado_en, c.usuario_id, COALESCE(u.nombre, c.usuario) AS usuario, z.nombre AS zona,
             c.zona_id, j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en,
             c.anulado_en, ua.nombre AS anulado_por
@@ -334,7 +343,7 @@ async function listarRegistros(url: URL, env: Env, usuario: Usuario): Promise<Re
        LEFT JOIN zonas z ON z.id = c.zona_id
       WHERE ${pc.where}`;
   const noEncontrados =
-    `SELECT 'no_encontrado' AS tipo, n.id, n.uuid, n.codigo, n.descripcion AS nombre, NULL AS unidad, n.cantidad,
+    `SELECT 'no_encontrado' AS tipo, n.id, n.uuid, n.codigo, n.descripcion AS nombre, NULL AS unidad, n.cantidad, NULL AS comentario,
             n.creado_en, n.usuario_id, u.nombre AS usuario, z.nombre AS zona,
             n.zona_id, j.estado AS estado_jornada, jz.cerrada_en AS zona_cerrada_en,
             n.anulado_en, ua.nombre AS anulado_por

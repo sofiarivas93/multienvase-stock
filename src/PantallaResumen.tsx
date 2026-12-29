@@ -63,6 +63,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const sinEnviar = useSincronizacion().pendientes.filter((p) => p.sucursal_id === sucursal.id).length;
   const [exportando, setExportando] = useState(false);
   const [soloDiferencias, setSoloDiferencias] = useState(false);
+  const [soloComentarios, setSoloComentarios] = useState(false);
   const [verAnulados, setVerAnulados] = useState(false);
   const [armandoReporte, setArmandoReporte] = useState(false);
   const [sinContar, setSinContar] = useState<{ jornada: number; lista: Awaited<ReturnType<typeof obtenerSinContar>> } | null>(null);
@@ -107,7 +108,8 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const filas = estado.tipo === "listo" ? estado.filas : [];
   const conSistema = filas.filter((f) => f.sistema != null);
   const grandes = filas.filter(diferenciaGrande);
-  const visibles = soloDiferencias ? grandes : filas;
+  const conComentario = filas.filter((f) => f.comentarios > 0);
+  const visibles = filas.filter((f) => (!soloDiferencias || diferenciaGrande(f)) && (!soloComentarios || f.comentarios > 0));
   const noEncontrados = estado.tipo === "listo" ? estado.noEncontrados : [];
   const anulados = estado.tipo === "listo" ? estado.anulados : [];
   const totalConteos = filas.reduce((s, f) => s + f.conteos, 0);
@@ -284,6 +286,12 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                 <span>Ver solo las diferencias para revisar ({grandes.length})</span>
               </label>
             )}
+            {conComentario.length > 0 && (
+              <label className="check">
+                <input type="checkbox" checked={soloComentarios} onChange={(e) => setSoloComentarios(e.target.checked)} />
+                <span>Ver solo los que tienen comentarios ({conComentario.length})</span>
+              </label>
+            )}
             {filas.length > 0 && (
               <ul className="lista">
                 {visibles.map((f) => (
@@ -302,6 +310,14 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                           {f.zonas > 1 ? `${f.zonas} zonas · ` : ""}
                           {f.conteos > 1 ? `${f.conteos} conteos, último ` : ""}
                           {horaLocal(f.ultimo)}
+                          {f.comentarios > 0 && (
+                            <>
+                              {" · "}
+                              <span className="con-comentario">
+                                {f.comentarios === 1 ? "1 comentario" : `${f.comentarios} comentarios`}
+                              </span>
+                            </>
+                          )}
                         </span>
                         {f.sistema != null && (
                           <span className={`item-detalle ${diferenciaGrande(f) ? "diferencia-grande" : ""}`}>

@@ -27,6 +27,7 @@ export type Conteo = {
   producto_codigo: string;
   cantidad: number;
   costo: number | null;
+  comentario: string | null;
   usuario_id: number | null;
   usuario: string | null;
   creado_en: string;
@@ -98,6 +99,7 @@ export type FilaResumen = Producto & {
   cantidad: number;
   conteos: number;
   zonas: number; // en cuántas zonas se contó
+  comentarios: number; // cuántos de sus conteos tienen comentario
   costo_corregido: number; // 1 si el costo lo corrigió administración
   sistema: number | null; // existencia en Startsoft, si se subió
   ultimo: string; // UTC, "YYYY-MM-DD HH:MM:SS"
@@ -114,12 +116,16 @@ export function obtenerResumen(jornadaId: number): Promise<FilaResumen[]> {
   return pedir(`/api/resumen?jornada_id=${jornadaId}`);
 }
 
+// Largo máximo del comentario de un conteo (el servidor corta en el mismo largo).
+export const COMENTARIO_MAX = 300;
+
 export function guardarConteo(datos: {
   sucursal_id: number;
   jornada_id?: number;
   zona_id?: number;
   producto_codigo: string;
   cantidad: number;
+  comentario?: string;
   uuid?: string;
   creado_en?: string; // UTC, "YYYY-MM-DD HH:MM:SS"
 }): Promise<Conteo> {
@@ -165,6 +171,7 @@ export type Registro = {
   nombre: string; // nombre del producto o, en un no encontrado, la descripción
   unidad: string | null;
   cantidad: number;
+  comentario: string | null; // solo conteos
   creado_en: string; // UTC, "YYYY-MM-DD HH:MM:SS"
   usuario_id: number | null;
   usuario: string | null;

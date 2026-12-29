@@ -85,6 +85,7 @@ export function DetalleProducto(props: {
             <span className="subitem-texto">
               {r.zona && <>{r.zona} · </>}
               {r.usuario ?? "sin usuario"} · {horaLocal(r.creado_en)}
+              {r.comentario && <span className="comentario">«{r.comentario}»</span>}
               {r.anulado_en && (
                 <span className="subitem-nota">
                   Anulado por {r.anulado_por ?? "?"} · {horaLocal(r.anulado_en)}

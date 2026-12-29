@@ -939,3 +939,19 @@ li + li > .item-boton {
   color: var(--pendiente-texto);
   border: 1px solid color-mix(in srgb, var(--pendiente-texto) 35%, transparent);
 }
+
+/* Comentario de un conteo (averiado, caja rota…) */
+
+.comentario {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 0.9rem;
+  font-style: italic;
+  color: var(--texto);
+  overflow-wrap: anywhere;
+}
+
+.con-comentario {
+  color: var(--pendiente-texto);
+  font-weight: 600;
+}

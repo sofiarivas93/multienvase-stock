@@ -96,6 +96,7 @@ function enviar(p: Pendiente): Promise<unknown> {
     zona_id: p.zona_id,
     producto_codigo: p.producto_codigo,
     cantidad: p.cantidad,
+    comentario: p.comentario,
     creado_en: p.creado_en,
   });
 }
@@ -160,6 +161,7 @@ export type Lugar = { sucursal_id: number; jornada_id: number; zona_id: number; 
 export function registrarConteo(datos: Lugar & {
   producto: Producto;
   cantidad: number;
+  comentario?: string;
 }): Promise<{ uuid: string }> {
   return registrar({
     uuid: crypto.randomUUID(),
@@ -172,6 +174,7 @@ export function registrarConteo(datos: Lugar & {
     producto_nombre: datos.producto.nombre,
     unidad: datos.producto.unidad,
     cantidad: datos.cantidad,
+    comentario: datos.comentario?.trim().replace(/\s+/g, " ") || undefined,
     creado_en: utcAhora(),
     ...autor(),
   });

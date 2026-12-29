@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ErrorApi, obtenerProducto, type Producto } from "./api";
+import { COMENTARIO_MAX, ErrorApi, obtenerProducto, type Producto } from "./api";
 import { buscarEnCatalogo, contarCatalogo, guardarEnCatalogo } from "./almacen";
 import { buscarPorBarras, buscarProductos, invalidarIndice, normalizar, type Resultado } from "./busqueda";
 import { Escaner } from "./Escaner";
@@ -185,6 +185,7 @@ function Contador({ lugar }: { lugar: Lugar }) {
   const [errorBuscar, setErrorBuscar] = useState<string | null>(null);
 
   const [cantidad, setCantidad] = useState("");
+  const [comentario, setComentario] = useState("");
   const [descripcion, setDescripcion] = useState(pedido?.tipo === "no_encontrado" ? pedido.nombre : "");
   const [guardando, setGuardando] = useState(false);
   const [errorGuardar, setErrorGuardar] = useState<string | null>(null);
@@ -279,6 +280,7 @@ function Contador({ lugar }: { lugar: Lugar }) {
     setNoExiste(null);
     setErrorBuscar(null);
     setCantidad("");
+    setComentario("");
     setDescripcion("");
     setErrorGuardar(null);
   }
@@ -303,9 +305,10 @@ function Contador({ lugar }: { lugar: Lugar }) {
     try {
       if (modo.tipo === "contar") {
         const { producto } = modo;
-        const { uuid } = await registrarConteo({ ...lugar, producto, cantidad: cantidadNumero });
+        const { uuid } = await registrarConteo({ ...lugar, producto, cantidad: cantidadNumero, comentario });
+        const nota = comentario.trim() ? ` · «${comentario.trim()}»` : "";
         setUltimoGuardado({
-          texto: `${formatoNumero.format(cantidadNumero)} ${producto.unidad ?? ""} · ${producto.nombre}`.replace(/\s+/g, " "),
+          texto: `${formatoNumero.format(cantidadNumero)} ${producto.unidad ?? ""} · ${producto.nombre}${nota}`.replace(/\s+/g, " "),
           uuid, tipo: "conteo", codigo: producto.codigo, nombre: producto.nombre, unidad: producto.unidad,
           cantidad: cantidadNumero,
         });
@@ -501,6 +504,24 @@ function Contador({ lugar }: { lugar: Lugar }) {
             {cantidadInvalida && (
               <p className="aviso aviso-error">Ingresá un número mayor o igual a 0, por ejemplo 12 o 12,5.</p>
             )}
+            <label className="campo">
+              <span className="etiqueta">Comentario (opcional)</span>
+              <textarea
+                className="control control-texto"
+                value={comentario}
+                onChange={(e) => setComentario(e.target.value.slice(0, COMENTARIO_MAX))}
+                placeholder="Ej.: 3 averiados, caja rota, vencido"
+                rows={2}
+                enterKeyHint="done"
+                // Enter guarda, igual que en la cantidad (el comentario es de una línea).
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+            </label>
             {errorGuardar && <p className="aviso aviso-error" role="alert">{errorGuardar}</p>}
           </form>
         )}

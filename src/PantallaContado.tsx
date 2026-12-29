@@ -78,6 +78,7 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
       nombre: p.producto_nombre,
       unidad: p.unidad,
       cantidad: p.cantidad,
+      comentario: p.comentario ?? null,
       creado_en: p.creado_en,
       usuario_id: p.usuario_id ?? null,
       usuario: p.usuario_nombre ?? null,
@@ -183,6 +184,7 @@ export function PantallaContado({ sucursalId }: { sucursalId: number }) {
                     {horaLocal(f.creado_en)}
                     {f.sinEnviar && <> · <span className="sin-enviar">sin enviar</span></>}
                   </p>
+                  {f.comentario && <p className="comentario">«{f.comentario}»</p>}
                 </div>
                 <div className="item-derecha">
                   <p className="item-cantidad">

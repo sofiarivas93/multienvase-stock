@@ -85,6 +85,7 @@ export async function descargarReporteControl(jornada: Jornada, sucursal: Sucurs
     { titulo: "PRODUCTO", ancho: 46, valor: (r) => r.nombre },
     { titulo: "CANTIDAD", ancho: 11, valor: (r) => r.cantidad },
     { titulo: "UNIDAD", ancho: 10, valor: (r) => r.unidad ?? "" },
+    { titulo: "COMENTARIO", ancho: 40, valor: (r) => r.comentario ?? "" },
   ];
   const diferencias: Columna<FilaResumen>[] = [
     { titulo: "CODIGO", ancho: 18, valor: (f) => f.codigo },
