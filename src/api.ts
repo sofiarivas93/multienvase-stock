@@ -219,10 +219,14 @@ export type Jornada = {
   exportada_en: string | null;
 };
 
+export type Responsable = { id: number; nombre: string };
+
 export type ZonaDeJornada = {
   zona_id: number;
   nombre: string;
-  usuario_id: number | null; // responsable asignado
+  // Personas asignadas. Puede faltar en una jornada guardada en el celular por una versión anterior.
+  responsables?: Responsable[];
+  usuario_id: number | null; // el primero de los asignados (versión anterior)
   usuario: string | null;
   ronda: number;
   ronda_desde: string;
@@ -235,11 +239,17 @@ export function obtenerJornadaActiva(sucursalId: number): Promise<{ jornada: Jor
 
 export type AccionZona = "cerrar" | "reabrir" | "asignar";
 
-export function accionZona(jornadaId: number, zonaId: number, accion: AccionZona, usuarioId?: number | null) {
+export function accionZona(jornadaId: number, zonaId: number, accion: AccionZona, usuarioIds: number[] = []) {
   return pedir(
     `/api/jornadas/${jornadaId}/zonas/${zonaId}/${accion}`,
-    accion === "asignar" ? json({ usuario_id: usuarioId ?? null }) : { method: "POST" },
+    accion === "asignar" ? json({ usuario_ids: usuarioIds }) : { method: "POST" },
   );
+}
+
+// Personas asignadas a una zona, aunque la jornada se haya guardado con la versión anterior.
+export function responsablesDe(z: ZonaDeJornada): Responsable[] {
+  if (z.responsables) return z.responsables;
+  return z.usuario_id ? [{ id: z.usuario_id, nombre: z.usuario ?? "" }] : [];
 }
 
 export type Zona = { id: number; nombre: string };
@@ -267,13 +277,13 @@ export function obtenerJornadas(sucursalId: number): Promise<Jornada[]> {
 export function crearJornada(datos: {
   sucursal_id: number;
   nombre: string;
-  zonas: { zona_id: number; usuario_id: number | null }[];
+  zonas: { zona_id: number; usuario_ids: number[] }[];
 }): Promise<Jornada> {
   return pedir("/api/jornadas", json(datos));
 }
 
-export function agregarZonaAJornada(jornadaId: number, zonaId: number, usuarioId: number | null): Promise<unknown> {
-  return pedir(`/api/jornadas/${jornadaId}/zonas`, json({ zona_id: zonaId, usuario_id: usuarioId }));
+export function agregarZonaAJornada(jornadaId: number, zonaId: number, usuarioIds: number[] = []): Promise<unknown> {
+  return pedir(`/api/jornadas/${jornadaId}/zonas`, json({ zona_id: zonaId, usuario_ids: usuarioIds }));
 }
 
 export function cambiarEstadoJornada(jornadaId: number, estado: EstadoJornada): Promise<Jornada> {

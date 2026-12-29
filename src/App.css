@@ -1496,21 +1496,6 @@ li + li > .item-boton {
   color: var(--marca);
 }
 
-/* El select invisible cubre toda la fila: tocarla abre la lista de usuarios. */
-.campo-fila-select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.campo-fila:has(.campo-fila-select:focus-visible) {
-  outline: 2px solid var(--marca);
-  outline-offset: -2px;
-}
-
 .actividad {
   display: flex;
   flex-direction: column;
@@ -1582,4 +1567,42 @@ li + li > .item-boton {
 .item-boton .item-detalle-pill {
   display: flex;
   margin-top: 4px;
+}
+
+/* Elegir varias personas para una zona */
+
+.lista-usuarios {
+  margin: 14px 0 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.lista-usuarios li + li {
+  border-top: 1px solid var(--borde);
+}
+
+.fila-usuario {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fila-usuario input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--marca);
+}
+
+.lista-usuarios + .dialogo-texto {
+  margin-top: 10px;
+}
+
+.enlace-asignar {
+  max-width: 45%;
+  text-align: right;
+  overflow-wrap: anywhere;
 }

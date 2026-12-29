@@ -18,9 +18,13 @@ export type Jornada = {
 
 const COLUMNAS_JORNADA = "id, sucursal_id, nombre, estado, creada_en, cerrada_en, exportada_en";
 
+type Responsable = { id: number; nombre: string };
+
 type ZonaDeJornada = {
   zona_id: number;
   nombre: string;
+  responsables: Responsable[]; // personas asignadas (puede haber varias)
+  // Para celulares con la versión anterior de la app: el primero y todos los nombres.
   usuario_id: number | null;
   usuario: string | null;
   ronda: number;
@@ -38,18 +42,36 @@ export function buscarJornada(env: Env, id: number): Promise<Jornada | null> {
   return env.DB.prepare(`SELECT ${COLUMNAS_JORNADA} FROM jornadas WHERE id = ?`).bind(id).first<Jornada>();
 }
 
-function zonasDeJornada(env: Env, jornadaId: number): Promise<ZonaDeJornada[]> {
-  return env.DB.prepare(
-    `SELECT jz.zona_id, z.nombre, jz.usuario_id, u.nombre AS usuario, jz.ronda, jz.ronda_desde, jz.cerrada_en
-       FROM jornada_zonas jz
-       JOIN zonas z ON z.id = jz.zona_id
-       LEFT JOIN usuarios u ON u.id = jz.usuario_id
-      WHERE jz.jornada_id = ?
-      ORDER BY z.nombre COLLATE NOCASE`
-  )
-    .bind(jornadaId)
-    .all<ZonaDeJornada>()
-    .then((r) => r.results);
+async function zonasDeJornada(env: Env, jornadaId: number): Promise<ZonaDeJornada[]> {
+  const [zonas, asignados] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT jz.zona_id, z.nombre, jz.ronda, jz.ronda_desde, jz.cerrada_en
+         FROM jornada_zonas jz
+         JOIN zonas z ON z.id = jz.zona_id
+        WHERE jz.jornada_id = ?
+        ORDER BY z.nombre COLLATE NOCASE`
+    ).bind(jornadaId),
+    env.DB.prepare(
+      `SELECT a.zona_id, u.id, u.nombre
+         FROM jornada_zona_usuarios a
+         JOIN usuarios u ON u.id = a.usuario_id
+        WHERE a.jornada_id = ?
+        ORDER BY u.nombre COLLATE NOCASE`
+    ).bind(jornadaId),
+  ]);
+  const porZona = new Map<number, Responsable[]>();
+  for (const a of asignados.results as (Responsable & { zona_id: number })[]) {
+    porZona.set(a.zona_id, [...(porZona.get(a.zona_id) ?? []), { id: a.id, nombre: a.nombre }]);
+  }
+  return (zonas.results as Omit<ZonaDeJornada, "responsables" | "usuario_id" | "usuario">[]).map((z) => {
+    const responsables = porZona.get(z.zona_id) ?? [];
+    return {
+      ...z,
+      responsables,
+      usuario_id: responsables[0]?.id ?? null,
+      usuario: responsables.length ? responsables.map((r) => r.nombre).join(", ") : null,
+    };
+  });
 }
 
 // GET /api/jornada-activa?sucursal_id=: la jornada abierta o en revisión de la
@@ -216,22 +238,48 @@ export async function listarJornadas(url: URL, env: Env): Promise<Response> {
   return Response.json(results);
 }
 
-type ZonaPedida = { zona_id: number; usuario_id: number | null };
+type ZonaPedida = { zona_id: number; usuario_ids: number[] };
+
+// Personas asignadas: usuario_ids (lista) o, de la versión anterior, usuario_id (uno o null).
+function leerUsuarioIds(r: Record<string, unknown>): number[] | null {
+  if (r.usuario_ids !== undefined) {
+    if (!Array.isArray(r.usuario_ids)) return null;
+    const ids = r.usuario_ids.map(idEntero);
+    return ids.every((id): id is number => id !== null) ? [...new Set(ids)] : null;
+  }
+  if (r.usuario_id == null) return [];
+  const id = idEntero(r.usuario_id);
+  return id === null ? null : [id];
+}
 
 function leerZonasPedidas(v: unknown): ZonaPedida[] | string {
   if (!Array.isArray(v) || v.length === 0) return "Elegí al menos una zona para la jornada.";
   const zonas: ZonaPedida[] = [];
   for (const z of v) {
-    if (typeof z !== "object" || z === null) return "Cada zona necesita zona_id y, opcionalmente, usuario_id.";
+    if (typeof z !== "object" || z === null) return "Cada zona necesita zona_id y, opcionalmente, usuario_ids.";
     const r = z as Record<string, unknown>;
     const zonaId = idEntero(r.zona_id);
-    const usuarioId = r.usuario_id == null ? null : idEntero(r.usuario_id);
-    if (!zonaId || (r.usuario_id != null && usuarioId === null)) {
-      return "Cada zona necesita zona_id y, opcionalmente, usuario_id.";
-    }
-    zonas.push({ zona_id: zonaId, usuario_id: usuarioId });
+    const usuarioIds = leerUsuarioIds(r);
+    if (!zonaId || !usuarioIds) return "Cada zona necesita zona_id y, opcionalmente, usuario_ids.";
+    zonas.push({ zona_id: zonaId, usuario_ids: usuarioIds });
   }
   return zonas;
+}
+
+// Comprueba que todos los usuarios existan y estén activos.
+async function usuariosValidos(env: Env, ids: number[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const r = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM usuarios WHERE activo = 1 AND id IN (${ids.map(() => "?").join(",")})`
+  ).bind(...ids).first<{ n: number }>();
+  return r?.n === ids.length;
+}
+
+function asignar(env: Env, jornadaId: number, zonaId: number, ids: number[]): D1PreparedStatement[] {
+  return ids.map((id) =>
+    env.DB.prepare("INSERT OR IGNORE INTO jornada_zona_usuarios (jornada_id, zona_id, usuario_id) VALUES (?, ?, ?)")
+      .bind(jornadaId, zonaId, id),
+  );
 }
 
 export async function crearJornada(request: Request, env: Env, usuario: Usuario): Promise<Response> {
@@ -258,6 +306,9 @@ export async function crearJornada(request: Request, env: Env, usuario: Usuario)
   if (zonasValidas?.n !== new Set(zonas.map((z) => z.zona_id)).size) {
     return error("Alguna de las zonas no es de esta sucursal.", 400);
   }
+  if (!(await usuariosValidos(env, [...new Set(zonas.flatMap((z) => z.usuario_ids))]))) {
+    return error("No existe ese usuario.", 400);
+  }
 
   let jornada: Jornada | null;
   try {
@@ -272,10 +323,10 @@ export async function crearJornada(request: Request, env: Env, usuario: Usuario)
   }
   if (!jornada) return error("No se pudo crear la jornada.", 500);
   await env.DB.batch(
-    zonas.map((z) =>
-      env.DB.prepare("INSERT OR IGNORE INTO jornada_zonas (jornada_id, zona_id, usuario_id) VALUES (?, ?, ?)")
-        .bind(jornada.id, z.zona_id, z.usuario_id),
-    ),
+    zonas.flatMap((z) => [
+      env.DB.prepare("INSERT OR IGNORE INTO jornada_zonas (jornada_id, zona_id) VALUES (?, ?)").bind(jornada.id, z.zona_id),
+      ...asignar(env, jornada.id, z.zona_id, z.usuario_ids),
+    ]),
   );
   return Response.json(jornada, { status: 201 });
 }
@@ -318,9 +369,11 @@ export async function agregarZona(jornada: Jornada, request: Request, env: Env):
     .bind(z.zona_id, jornada.sucursal_id)
     .first();
   if (!zona) return error("Esa zona no es de esta sucursal.", 400);
-  await env.DB.prepare("INSERT OR IGNORE INTO jornada_zonas (jornada_id, zona_id, usuario_id) VALUES (?, ?, ?)")
-    .bind(jornada.id, z.zona_id, z.usuario_id)
-    .run();
+  if (!(await usuariosValidos(env, z.usuario_ids))) return error("No existe ese usuario.", 400);
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO jornada_zonas (jornada_id, zona_id) VALUES (?, ?)").bind(jornada.id, z.zona_id),
+    ...asignar(env, jornada.id, z.zona_id, z.usuario_ids),
+  ]);
   return Response.json({ ok: true }, { status: 201 });
 }
 
@@ -340,7 +393,7 @@ export async function accionZona(
     .first<{ cerrada_en: string | null }>();
   if (!jz) return error("Esa zona no es parte de la jornada.", 404);
 
-  let consulta: D1PreparedStatement;
+  let consulta: D1PreparedStatement | D1PreparedStatement[];
   if (accion === "cerrar") {
     if (jornada.estado !== "abierta") return error("La jornada no está abierta.", 409);
     consulta = env.DB.prepare(
@@ -354,17 +407,19 @@ export async function accionZona(
   } else if (accion === "asignar") {
     const b = await leerJson(request);
     if (b instanceof Response) return b;
-    const usuarioId = b.usuario_id === null ? null : idEntero(b.usuario_id);
-    if (b.usuario_id !== null && !usuarioId) return error("usuario_id debe ser un número o null.", 400);
-    if (usuarioId && !(await env.DB.prepare("SELECT id FROM usuarios WHERE id = ? AND activo = 1").bind(usuarioId).first())) {
-      return error("No existe ese usuario.", 400);
-    }
-    consulta = env.DB.prepare("UPDATE jornada_zonas SET usuario_id = ? WHERE jornada_id = ? AND zona_id = ?")
-      .bind(usuarioId, jornada.id, zonaId);
+    // Reemplaza la lista completa de personas asignadas.
+    const ids = leerUsuarioIds(b);
+    if (!ids) return error("usuario_ids debe ser una lista de números.", 400);
+    if (!(await usuariosValidos(env, ids))) return error("No existe ese usuario.", 400);
+    consulta = [
+      env.DB.prepare("DELETE FROM jornada_zona_usuarios WHERE jornada_id = ? AND zona_id = ?").bind(jornada.id, zonaId),
+      ...asignar(env, jornada.id, zonaId, ids),
+    ];
   } else {
     return error("Acción desconocida.", 404);
   }
-  await consulta.run();
+  if (Array.isArray(consulta)) await env.DB.batch(consulta);
+  else await consulta.run();
   return Response.json({ ok: true });
 }
 

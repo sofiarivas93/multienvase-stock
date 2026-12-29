@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   accionZona, agregarZonaAJornada, cambiarEstadoJornada, crearJornada, crearZona, obtenerJornadaActiva,
-  obtenerTablero, obtenerUsuarios, obtenerZonas, renombrarZona, type AccionZona, type Jornada, type Sucursal, type Zona,
+  obtenerTablero, obtenerUsuarios, obtenerZonas, renombrarZona, responsablesDe, type AccionZona, type Jornada, type Sucursal, type Zona,
   type ZonaTablero,
 } from "./api";
 import { normalizar } from "./busqueda";
@@ -210,25 +210,71 @@ function AgregarZona({ sucursal, ocupado, hacer, zonas, alCrear }: Omit<Props, "
   );
 }
 
-function ElegirResponsable(props: {
+function nombresDe(usuarios: Usuario[], ids: number[]): string {
+  return usuarios.filter((u) => ids.includes(u.id)).map((u) => u.nombre).join(", ");
+}
+
+// Cuadro para elegir una o varias personas para una zona (<dialog> modal con casillas).
+function ElegirUsuarios({ usuarios, elegidos, zona, onGuardar, onCancelar }: {
   usuarios: Usuario[];
-  valor: number | null;
-  onCambiar: (id: number | null) => void;
-  disabled?: boolean;
+  elegidos: number[];
+  zona: string;
+  onGuardar: (ids: number[]) => void;
+  onCancelar: () => void;
 }) {
+  const [marcados, setMarcados] = useState(() => new Set(elegidos));
+  const cambiar = (id: number, si: boolean) => {
+    const m = new Set(marcados);
+    if (si) m.add(id);
+    else m.delete(id);
+    setMarcados(m);
+  };
   return (
-    <select
-      className="control control-chico"
-      value={props.valor ?? ""}
-      onChange={(e) => props.onCambiar(e.target.value ? Number(e.target.value) : null)}
-      disabled={props.disabled}
-      aria-label="Responsable"
+    <dialog
+      ref={(el) => {
+        if (el && !el.open) el.showModal();
+      }}
+      className="dialogo dialogo-reabrir"
+      aria-labelledby="usuarios-titulo"
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancelar();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancelar();
+      }}
     >
-      <option value="">Sin responsable</option>
-      {props.usuarios.map((u) => (
-        <option key={u.id} value={u.id}>{u.nombre}</option>
-      ))}
-    </select>
+      <div className="dialogo-cuerpo">
+        <p className="dialogo-estado">{zona}</p>
+        <h2 id="usuarios-titulo" className="dialogo-titulo">Usuarios asignados</h2>
+        <p className="dialogo-zona">Elegí una o más personas.</p>
+        <ul className="lista lista-usuarios">
+          {usuarios.map((u) => (
+            <li key={u.id}>
+              <label className="fila-usuario">
+                <input type="checkbox" checked={marcados.has(u.id)} onChange={(e) => cambiar(u.id, e.target.checked)} />
+                <span>{u.nombre}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <p className="dialogo-texto">
+          {marcados.size === 0 ? "Sin asignar" : `${marcados.size} ${marcados.size === 1 ? "persona elegida" : "personas elegidas"}`}
+        </p>
+        <div className="dialogo-botones">
+          <button type="button" className="boton boton-chico dialogo-cancelar" onClick={onCancelar}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="boton boton-chico dialogo-confirmar"
+            onClick={() => onGuardar(usuarios.filter((u) => marcados.has(u.id)).map((u) => u.id))}
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -236,19 +282,32 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
   const [nombre, setNombre] = useState(
     () => `Inventario ${new Intl.DateTimeFormat("es-PY", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date())}`,
   );
-  // Zonas elegidas para la jornada y su responsable. Por defecto, todas.
-  const [elegidas, setElegidas] = useState<Map<number, number | null> | null>(null);
-  const seleccion = elegidas ?? new Map(d.zonas.map((z) => [z.id, null]));
+  // Zonas elegidas para la jornada y quiénes cuentan cada una. Por defecto, todas sin asignar.
+  const [elegidas, setElegidas] = useState<Map<number, number[]> | null>(null);
+  const seleccion = elegidas ?? new Map(d.zonas.map((z) => [z.id, [] as number[]]));
+  const [asignando, setAsignando] = useState<Zona | null>(null); // zona con el cuadro de personas abierto
 
-  function cambiar(zonaId: number, incluida: boolean, responsable: number | null = null) {
+  function cambiar(zonaId: number, incluida: boolean, usuarios: number[] = []) {
     const m = new Map(seleccion);
-    if (incluida) m.set(zonaId, responsable);
+    if (incluida) m.set(zonaId, usuarios);
     else m.delete(zonaId);
     setElegidas(m);
   }
 
   return (
     <>
+      {asignando && (
+        <ElegirUsuarios
+          usuarios={d.usuarios}
+          elegidos={seleccion.get(asignando.id) ?? []}
+          zona={asignando.nombre}
+          onCancelar={() => setAsignando(null)}
+          onGuardar={(ids) => {
+            cambiar(asignando.id, true, ids);
+            setAsignando(null);
+          }}
+        />
+      )}
       <p className="vacio">No hay una jornada abierta en {sucursal.nombre}.</p>
       <section className="seccion">
         <h2 className="seccion-titulo">Abrir una jornada de conteo</h2>
@@ -273,11 +332,9 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
                 </label>
                 <BotonCambiarNombre hacer={hacer} ocupado={ocupado} zonas={d.zonas} id={z.id} nombre={z.nombre} />
                 {seleccion.has(z.id) && (
-                  <ElegirResponsable
-                    usuarios={d.usuarios}
-                    valor={seleccion.get(z.id) ?? null}
-                    onCambiar={(u) => cambiar(z.id, true, u)}
-                  />
+                  <button type="button" className="enlace enlace-asignar" onClick={() => setAsignando(z)}>
+                    {nombresDe(d.usuarios, seleccion.get(z.id) ?? []) || "Asignar personas"}
+                  </button>
                 )}
               </li>
             ))}
@@ -302,7 +359,7 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
             crearJornada({
               sucursal_id: sucursal.id,
               nombre: nombre.trim(),
-              zonas: [...seleccion].map(([zona_id, usuario_id]) => ({ zona_id, usuario_id })),
+              zonas: [...seleccion].map(([zona_id, usuario_ids]) => ({ zona_id, usuario_ids })),
             }),
           )
         }
@@ -365,6 +422,12 @@ function estadoDeZona(z: ZonaTablero): EstadoZona {
   return { texto: "Sin empezar", clase: "chip-neutro" };
 }
 
+// Avisa si contó más de una persona en una zona que no tenía a varias asignadas
+// (puede haber productos contados dos veces).
+function variosSinAsignar(z: ZonaTablero): boolean {
+  return z.personas.length > 1 && responsablesDe(z).length <= 1;
+}
+
 function textoCerrar(z: ZonaTablero): string {
   return z.conteos > 0
     ? `La zona se marcará como cerrada y ya no se podrán registrar conteos. Los ${z.conteos} conteos registrados se conservan.`
@@ -391,8 +454,8 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
   const [detalle, setDetalle] = useState<number | null>(null); // zona abierta en detalle
   const [pedido, setPedido] = useState<Pedido | null>(null);
 
-  const zona = (z: ZonaTablero, accion: AccionZona, usuarioId?: number | null) =>
-    hacer(() => accionZona(jornada.id, z.zona_id, accion, usuarioId));
+  const zona = (z: ZonaTablero, accion: AccionZona, usuarioIds?: number[]) =>
+    hacer(() => accionZona(jornada.id, z.zona_id, accion, usuarioIds));
 
   const dialogo = pedido && (
     pedido.tipo === "zona" ? (
@@ -446,7 +509,7 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
           ocupado={ocupado}
           hacer={hacer}
           onVolver={() => setDetalle(null)}
-          onAsignar={(u) => void zona(enDetalle, "asignar", u)}
+          onAsignar={(ids) => void zona(enDetalle, "asignar", ids)}
           onAccion={(accion) => setPedido({ tipo: "zona", z: enDetalle, accion })}
           verListado={() => verListado(enDetalle.zona_id)}
         />
@@ -531,7 +594,7 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
                     className="boton boton-chico"
                     disabled={!zonaNueva || ocupado}
                     onClick={() => void hacer(async () => {
-                      await agregarZonaAJornada(jornada.id, Number(zonaNueva), null);
+                      await agregarZonaAJornada(jornada.id, Number(zonaNueva));
                       setZonaNueva("");
                     })}
                   >
@@ -545,7 +608,7 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
               zonas={d.zonas}
               ocupado={ocupado}
               hacer={hacer}
-              alCrear={(z) => agregarZonaAJornada(jornada.id, z.id, null)}
+              alCrear={(z) => agregarZonaAJornada(jornada.id, z.id)}
             />
           </div>
         )}
@@ -556,7 +619,9 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
           <ul className="lista lista-zonas">
             {d.zonasJornada.map((z) => {
               const estado = estadoDeZona(z);
-              const quien = z.personas.length > 0 ? z.personas.join(", ") : z.usuario;
+              // Las personas asignadas; si no hay, quienes contaron.
+              const asignados = responsablesDe(z).map((r) => r.nombre);
+              const quien = (asignados.length ? asignados : z.personas).join(", ");
               return (
                 <li key={z.zona_id}>
                   <button type="button" className="fila-zona" onClick={() => setDetalle(z.zona_id)}>
@@ -567,7 +632,7 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
                         {z.conteos} conteos · {z.productos} productos
                       </span>
                       {z.ultimo && <span className="fila-zona-detalle">Último conteo: {horaLocal(z.ultimo)}</span>}
-                      {z.personas.length > 1 && (
+                      {variosSinAsignar(z) && (
                         <span className="fila-zona-alerta">Contaron {z.personas.length} personas</span>
                       )}
                     </span>
@@ -630,16 +695,29 @@ function DetalleZona({ z, d, jornada, ocupado, hacer, onVolver, onAsignar, onAcc
   ocupado: boolean;
   hacer: Props["hacer"];
   onVolver: () => void;
-  onAsignar: (usuarioId: number | null) => void;
+  onAsignar: (usuarioIds: number[]) => void;
   onAccion: (accion: "cerrar" | "reabrir") => void;
   verListado: () => void;
 }) {
   const estado = estadoDeZona(z);
   const abierta = jornada.estado === "abierta";
-  const responsable = d.usuarios.find((u) => u.id === z.usuario_id)?.nombre ?? z.usuario;
+  const asignados = responsablesDe(z);
+  const [asignando, setAsignando] = useState(false);
 
   return (
     <>
+      {asignando && (
+        <ElegirUsuarios
+          usuarios={d.usuarios}
+          elegidos={asignados.map((r) => r.id)}
+          zona={z.nombre}
+          onCancelar={() => setAsignando(false)}
+          onGuardar={(ids) => {
+            setAsignando(false);
+            onAsignar(ids);
+          }}
+        />
+      )}
       <button type="button" className="volver" onClick={onVolver}>
         <span aria-hidden="true">‹</span> Volver a Jornada
       </button>
@@ -668,27 +746,18 @@ function DetalleZona({ z, d, jornada, ocupado, hacer, onVolver, onAsignar, onAcc
             <span className="campo-fila-accion">Editar</span>
             <span className="flecha flecha-marca" aria-hidden="true">›</span>
           </button>
-          {/* El select cubre la fila: al tocarla se abre la lista de usuarios del celular. */}
-          <label className="campo-fila">
+          <button type="button" className="campo-fila" disabled={ocupado} onClick={() => setAsignando(true)}>
             <span className="campo-fila-texto">
-              <span className="campo-fila-etiqueta">Usuario asignado</span>
-              <span className="campo-fila-valor">{responsable ?? "Sin asignar"}</span>
+              <span className="campo-fila-etiqueta">
+                {asignados.length > 1 ? `Usuarios asignados (${asignados.length})` : "Usuario asignado"}
+              </span>
+              <span className="campo-fila-valor">
+                {asignados.length ? asignados.map((r) => r.nombre).join(", ") : "Sin asignar"}
+              </span>
             </span>
             <span className="campo-fila-accion">Cambiar</span>
             <span className="flecha flecha-marca" aria-hidden="true">›</span>
-            <select
-              className="campo-fila-select"
-              aria-label="Usuario asignado"
-              value={z.usuario_id ?? ""}
-              disabled={ocupado}
-              onChange={(e) => onAsignar(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">Sin asignar</option>
-              {d.usuarios.map((u) => (
-              <option key={u.id} value={u.id}>{u.nombre}</option>
-            ))}
-            </select>
-          </label>
+          </button>
         </div>
       </section>
 
@@ -712,7 +781,7 @@ function DetalleZona({ z, d, jornada, ocupado, hacer, onVolver, onAsignar, onAcc
             {z.personas.length > 0 && <p className="detalle">Contaron: {z.personas.join(", ")}</p>}
             {z.ronda > 1 && <p className="detalle">Reconteo {z.ronda - 1}</p>}
           </div>
-          {z.personas.length > 1 && (
+          {variosSinAsignar(z) && (
             <p className="aviso aviso-pendiente">
               Contaron {z.personas.length} personas en esta zona: revisá en el Resumen que no hayan contado lo mismo dos
               veces.

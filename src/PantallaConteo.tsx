@@ -3,7 +3,7 @@ import { COMENTARIO_MAX, ErrorApi, obtenerProducto, type Producto } from "./api"
 import { buscarEnCatalogo, contarCatalogo, guardarEnCatalogo } from "./almacen";
 import { buscarPorBarras, buscarProductos, invalidarIndice, normalizar, type Resultado } from "./busqueda";
 import { Escaner } from "./Escaner";
-import { accionZona } from "./api";
+import { accionZona, responsablesDe } from "./api";
 import { actualizarJornada, elegirZona, useJornada, useZonaElegida } from "./jornada";
 import { olvidarRecarga, verRecarga } from "./recarga";
 import { useUsuario } from "./sesion";
@@ -109,9 +109,8 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
   }
 
   // Primero las zonas asignadas a quien cuenta.
-  const ordenadas = [...zonas].sort(
-    (a, b) => Number(b.usuario_id === usuario?.id) - Number(a.usuario_id === usuario?.id),
-  );
+  const esMia = (z: (typeof zonas)[number]) => responsablesDe(z).some((r) => r.id === usuario?.id);
+  const ordenadas = [...zonas].sort((a, b) => Number(esMia(b)) - Number(esMia(a)));
   const zona = zonas.find((z) => z.zona_id === zonaId) ?? null;
 
   async function cerrarZona() {
@@ -143,7 +142,7 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
             {ordenadas.map((z) => (
               <option key={z.zona_id} value={z.zona_id}>
                 {z.nombre}
-                {z.usuario_id === usuario?.id ? " (asignada a vos)" : ""}
+                {esMia(z) ? " (asignada a vos)" : ""}
                 {z.cerrada_en ? " · cerrada" : ""}
               </option>
             ))}
