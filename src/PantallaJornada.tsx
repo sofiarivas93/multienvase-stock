@@ -7,7 +7,7 @@ import {
 import { normalizar } from "./busqueda";
 import { actualizarJornada } from "./jornada";
 import type { Usuario } from "./sesion";
-import { mensaje } from "./util";
+import { limpiarNombre, mensaje } from "./util";
 
 const formatoHora = new Intl.DateTimeFormat("es-PY", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -123,7 +123,8 @@ function repetido(zonas: Zona[], nombre: string, salvoId: number | null = null):
 
 // Pide el nombre nuevo de una zona y lo guarda. Sin cambios o con «Cancelar» no hace nada.
 function cambiarNombre(hacer: Props["hacer"], zonas: Zona[], id: number, actual: string) {
-  const nuevo = window.prompt("Nuevo nombre de la zona:", actual)?.trim().replace(/\s+/g, " ");
+  const escrito = window.prompt("Nuevo nombre de la zona:", actual);
+  const nuevo = escrito === null ? null : limpiarNombre(escrito);
   if (!nuevo || nuevo === actual) return;
   void hacer(async () => {
     if (repetido(zonas, nuevo, id)) throw new Error(NOMBRE_REPETIDO);
@@ -162,7 +163,7 @@ function AgregarZona({ sucursal, ocupado, hacer, zonas, alCrear }: Omit<Props, "
         className="fila"
         onSubmit={(e) => {
           e.preventDefault();
-          const n = nombre.trim().replace(/\s+/g, " ");
+          const n = limpiarNombre(nombre);
           if (!n) return;
           if (repetido(zonas, n)) {
             setAviso(NOMBRE_REPETIDO);

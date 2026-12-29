@@ -128,6 +128,15 @@ export async function listarZonas(url: URL, env: Env): Promise<Response> {
   return Response.json(results);
 }
 
+// Nombre de zona o jornada como se guarda: sin caracteres invisibles (los que suelen venir al
+// copiar y pegar, como U+2060 o U+200B, que harían que dos nombres iguales a la vista sean
+// distintos) y con un solo espacio entre palabras. Es la misma limpieza que hace el celular
+// (limpiarNombre de src/util.ts).
+function limpiarNombre(s: string): string {
+  return s.replace(INVISIBLES, "").replace(/\s+/g, " ").trim();
+}
+const INVISIBLES = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
 const NOMBRE_REPETIDO = "Nombre repetido. Hay otra zona con el mismo nombre.";
 
 // Para comparar nombres de zona: sin mayúsculas, acentos ni signos ("Pasillo 1" = "pasillo-1").
@@ -149,7 +158,7 @@ export async function crearZona(request: Request, env: Env): Promise<Response> {
   const b = await leerJson(request);
   if (b instanceof Response) return b;
   const sucursalId = idEntero(b.sucursal_id);
-  const nombre = typeof b.nombre === "string" ? b.nombre.trim().replace(/\s+/g, " ") : "";
+  const nombre = typeof b.nombre === "string" ? limpiarNombre(b.nombre) : "";
   if (!sucursalId) return error("sucursal_id es obligatorio.", 400);
   if (!nombre || nombre.length > 60) return error("Poné un nombre de zona de hasta 60 letras, por ejemplo «Pasillo 3».", 400);
   if (!(await env.DB.prepare("SELECT id FROM sucursales WHERE id = ?").bind(sucursalId).first())) {
@@ -172,7 +181,7 @@ export async function crearZona(request: Request, env: Env): Promise<Response> {
 export async function renombrarZona(id: number, request: Request, env: Env): Promise<Response> {
   const b = await leerJson(request);
   if (b instanceof Response) return b;
-  const nombre = typeof b.nombre === "string" ? b.nombre.trim().replace(/\s+/g, " ") : "";
+  const nombre = typeof b.nombre === "string" ? limpiarNombre(b.nombre) : "";
   if (!nombre || nombre.length > 60) return error("Poné un nombre de zona de hasta 60 letras, por ejemplo «Pasillo 3».", 400);
   const zona = await env.DB.prepare("SELECT sucursal_id FROM zonas WHERE id = ? AND activa = 1")
     .bind(id)
@@ -229,7 +238,7 @@ export async function crearJornada(request: Request, env: Env, usuario: Usuario)
   const b = await leerJson(request);
   if (b instanceof Response) return b;
   const sucursalId = idEntero(b.sucursal_id);
-  const nombre = typeof b.nombre === "string" ? b.nombre.trim().replace(/\s+/g, " ") : "";
+  const nombre = typeof b.nombre === "string" ? limpiarNombre(b.nombre) : "";
   if (!sucursalId) return error("sucursal_id es obligatorio.", 400);
   if (!nombre || nombre.length > 80) return error("Poné un nombre para la jornada, por ejemplo «Inventario diciembre».", 400);
   const zonas = leerZonasPedidas(b.zonas);

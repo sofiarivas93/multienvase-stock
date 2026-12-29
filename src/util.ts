@@ -42,3 +42,9 @@ export function confirmarAnulacion(r: {
   const quien = r.usuario ? ` (cargado por ${r.usuario})` : "";
   return window.confirm(`¿Anular ${cuanto} de ${que}${quien}? Deja de sumar en el resumen y en el Excel; si hace falta, hay que volver a contarlo.`);
 }
+
+// Nombre de zona como se guarda: sin caracteres invisibles (los que suelen venir al copiar y
+// pegar, como U+2060 o U+200B) y con un solo espacio entre palabras. El servidor hace lo mismo.
+export function limpiarNombre(s: string): string {
+  return s.replace(/[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, "").replace(/\s+/g, " ").trim();
+}
