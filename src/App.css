@@ -7,18 +7,61 @@
 }
 
 .cabecera {
-  padding: 16px 16px 12px;
-  padding-top: max(16px, env(safe-area-inset-top));
+  padding: 12px 16px;
+  padding-top: max(12px, env(safe-area-inset-top));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border-bottom: 1px solid var(--borde);
-  background: var(--superficie);
+  gap: 8px;
+  background: var(--marca-profundo);
+  color: #ffffff;
 }
 
 .cabecera h1 {
-  font-size: 1.15rem;
+  font-size: 19px;
   font-weight: 600;
+  line-height: 25px;
+}
+
+.cabecera .campo {
+  gap: 5px;
+}
+
+.cabecera .etiqueta {
+  font-size: 13px;
+  color: var(--marca-suave);
+}
+
+.cabecera .usuario {
+  font-size: 13px;
+  color: var(--marca-suave);
+}
+
+.cabecera .usuario .enlace {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 9px;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+/* Selectores con la flecha de la guía */
+select.control {
+  padding-right: 36px;
+  appearance: none;
+  background: var(--superficie) url("./assets/abrir-selector.svg") no-repeat right 12px center / 16px 16px;
+}
+
+.cabecera select.control {
+  min-height: 44px;
+  padding-left: 12px;
+  border-radius: 9px;
+  color: var(--texto);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cabecera .control:focus {
+  outline-color: var(--principal);
 }
 
 .contenido {
@@ -91,7 +134,7 @@
 .tarjeta {
   padding: 14px 16px;
   border: 1px solid var(--borde);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--superficie);
 }
 
@@ -129,9 +172,9 @@
   min-height: 56px;
   padding: 0 20px;
   border: 0;
-  border-radius: 12px;
-  background: var(--acento);
-  color: var(--acento-texto);
+  border-radius: 10px;
+  background: var(--principal);
+  color: var(--principal-texto);
   font-size: 1.1rem;
   font-weight: 600;
   cursor: pointer;
@@ -197,10 +240,11 @@
 
 .pestanas {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   padding: 4px;
-  border-radius: 12px;
-  background: var(--fondo);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+  background: var(--superficie);
 }
 
 .pestana {
@@ -209,16 +253,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: 7px;
   color: var(--texto-suave);
   font-weight: 600;
   text-decoration: none;
 }
 
 .pestana[aria-current="page"] {
-  background: var(--superficie);
-  color: var(--texto);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  background: var(--marca-suave);
+  color: var(--marca);
 }
 
 /* Resumen */
@@ -635,10 +678,21 @@ li + li > .item-boton {
 
 .chip {
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.8rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 17px;
+}
+
+.chip-curso {
+  background: var(--marca-suave);
+  color: var(--marca);
+}
+
+.chip-alerta {
+  background: var(--pendiente-fondo);
+  color: var(--pendiente-texto);
 }
 
 .chip-ok {
@@ -663,13 +717,14 @@ li + li > .item-boton {
 }
 
 .pestana {
-  font-size: 0.95rem;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 /* Administración */
 
 .pestanas-admin .pestana {
-  font-size: 0.82rem;
+  font-size: 13px;
   padding: 0 2px;
   text-align: center;
   line-height: 1.15;
@@ -1099,4 +1154,391 @@ li + li > .item-boton {
 
 .enlace-volver {
   align-self: flex-start;
+}
+
+/* Jornada: tablero (diseño «Conteo de stock · Colores Multienvase») */
+
+.tarjeta-progreso {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 14px;
+}
+
+.progreso-titulo,
+.zonas-titulo,
+.zona-titulo {
+  margin: 0;
+  color: var(--marca-profundo);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.progreso-titulo {
+  font-size: 24px;
+  line-height: 30px;
+}
+
+.progreso-fila {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.progreso-porcentaje {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--marca);
+}
+
+.barra-progreso {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--borde);
+  overflow: hidden;
+}
+
+.barra-progreso span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--marca);
+  transition: width 0.3s;
+}
+
+.tarjeta-progreso .enlace {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.metricas {
+  display: flex;
+  gap: 8px;
+}
+
+.metrica {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--superficie-suave);
+}
+
+.metrica strong {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 23px;
+}
+
+.metrica span {
+  font-size: 12px;
+  color: var(--texto-suave);
+}
+
+.metrica-columna {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.metrica-alerta {
+  background: var(--pendiente-fondo);
+}
+
+.metrica-alerta strong {
+  color: var(--pendiente-texto);
+}
+
+.zonas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.zonas-cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.zonas-titulo {
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.boton-compacto {
+  width: auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+.alta-zona {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lista-zonas {
+  border-radius: 13px;
+}
+
+.lista-zonas li + li {
+  border-top: 1px solid var(--borde);
+}
+
+.fila-zona {
+  width: 100%;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fila-zona:active,
+.campo-fila:active {
+  background: var(--fondo);
+}
+
+.fila-zona-texto,
+.campo-fila-texto {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fila-zona-nombre {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.fila-zona-detalle {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--texto-suave);
+}
+
+.fila-zona-alerta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pendiente-texto);
+}
+
+.flecha {
+  font-size: 21px;
+  line-height: 23px;
+  color: var(--texto-suave);
+}
+
+.flecha-marca {
+  color: var(--marca);
+}
+
+/* Acción de la pantalla, fija abajo al alcance del pulgar */
+.barra-accion {
+  position: sticky;
+  bottom: 0;
+  margin: auto -16px -16px;
+  padding: 12px 16px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--borde);
+  background: var(--superficie);
+}
+
+.barra-accion-aviso,
+.barra-accion-nota {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.barra-accion-aviso {
+  text-align: center;
+  font-weight: 600;
+  color: var(--pendiente-texto);
+}
+
+.barra-accion-nota {
+  color: var(--texto-suave);
+}
+
+.boton-accion {
+  min-height: 48px;
+  font-size: 14px;
+}
+
+.boton-marca {
+  background: var(--marca);
+  color: #ffffff;
+}
+
+.boton-alerta {
+  background: var(--pendiente-fondo);
+  color: var(--pendiente-texto);
+  border: 1px solid color-mix(in srgb, var(--pendiente-texto) 35%, transparent);
+}
+
+/* Jornada: detalle de una zona */
+
+.volver {
+  align-self: flex-start;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px 0 -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--marca);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.volver span {
+  font-size: 26px;
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.zona-contexto {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.zona-contexto-fila {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.zona-jornada {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--texto-suave);
+}
+
+.zona-titulo {
+  font-size: 27px;
+  line-height: 33px;
+}
+
+.bloque {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bloque-titulo {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--marca-profundo);
+}
+
+.campos {
+  border: 1px solid var(--borde);
+  border-radius: 13px;
+  background: var(--superficie);
+  overflow: hidden;
+}
+
+.campo-fila {
+  position: relative;
+  width: 100%;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.campo-fila + .campo-fila {
+  border-top: 1px solid var(--borde);
+}
+
+.campo-fila-etiqueta {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--texto-suave);
+}
+
+.campo-fila-valor {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+.campo-fila-accion {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--marca);
+}
+
+/* El select invisible cubre toda la fila: tocarla abre la lista de usuarios. */
+.campo-fila-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.campo-fila:has(.campo-fila-select:focus-visible) {
+  outline: 2px solid var(--marca);
+  outline-offset: -2px;
+}
+
+.actividad {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 13px;
+}
+
+.actividad-notas {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.actividad .detalle {
+  margin: 0;
+  font-size: 13px;
+}
+
+.enlace-fila {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0;
+  font-size: 14px;
 }

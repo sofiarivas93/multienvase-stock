@@ -172,7 +172,7 @@ function AgregarZona({ sucursal, ocupado, hacer, zonas, alCrear }: Omit<Props, "
   return (
     <>
       <form
-        className="fila"
+        className="campo"
         onSubmit={(e) => {
           e.preventDefault();
           const n = limpiarNombre(nombre);
@@ -188,18 +188,22 @@ function AgregarZona({ sucursal, ocupado, hacer, zonas, alCrear }: Omit<Props, "
           });
         }}
       >
-        <input
-          className="control"
-          value={nombre}
-          onChange={(e) => {
-            setNombre(e.target.value);
-            setAviso(null);
-          }}
-          placeholder="Nueva zona, ej.: Pasillo 3"
-          maxLength={60}
-          aria-invalid={aviso ? true : undefined}
-        />
-        <button type="submit" className="boton boton-chico" disabled={!nombre.trim() || ocupado}>Agregar</button>
+        <label className="etiqueta" htmlFor="zona-nueva">Nombre de la zona nueva</label>
+        <div className="fila">
+          <input
+            id="zona-nueva"
+            className="control"
+            value={nombre}
+            onChange={(e) => {
+              setNombre(e.target.value);
+              setAviso(null);
+            }}
+            placeholder="Ej.: Pasillo 3"
+            maxLength={60}
+            aria-invalid={aviso ? true : undefined}
+          />
+          <button type="submit" className="boton boton-chico" disabled={!nombre.trim() || ocupado}>Agregar</button>
+        </div>
       </form>
       {aviso && <p className="aviso aviso-error" role="alert">{aviso}</p>}
     </>
@@ -309,26 +313,23 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
   );
 }
 
-// Pregunta antes de cerrar o reabrir una zona. Es un <dialog> modal: Esc o «Cancelar» lo cierran.
-function ConfirmarZona({ z, accion, onCancelar, onConfirmar }: {
-  z: ZonaTablero;
-  accion: "cerrar" | "reabrir";
+// Cuadro de confirmación (<dialog> modal): Esc, «Cancelar» o tocar fuera lo cierran.
+function Confirmar({ estado, titulo, subtitulo, texto, accion, tono, onCancelar, onConfirmar }: {
+  estado: string; // etiqueta chica de arriba, por ejemplo «Zona cerrada»
+  titulo: string;
+  subtitulo?: string;
+  texto: string;
+  accion: string; // texto del botón que confirma
+  tono: "alerta" | "marca";
   onCancelar: () => void;
   onConfirmar: () => void;
 }) {
-  const cerrar = accion === "cerrar";
-  const estado = cerrar ? (z.conteos > 0 ? "Zona en conteo" : "Zona sin empezar") : "Zona cerrada";
-  const texto = !cerrar
-    ? "La zona volverá a estar disponible para contar. Los conteos registrados se conservan."
-    : z.conteos > 0
-      ? `La zona se marcará como cerrada y ya no se podrán registrar conteos. Los ${z.conteos} conteos registrados se conservan.`
-      : "La zona se marcará como cerrada sin registrar conteos.";
   return (
     <dialog
       ref={(el) => {
         if (el && !el.open) el.showModal();
       }}
-      className={`dialogo ${cerrar ? "dialogo-cerrar" : "dialogo-reabrir"}`}
+      className={`dialogo ${tono === "alerta" ? "dialogo-cerrar" : "dialogo-reabrir"}`}
       aria-labelledby="dialogo-titulo"
       onCancel={(e) => {
         e.preventDefault();
@@ -340,15 +341,15 @@ function ConfirmarZona({ z, accion, onCancelar, onConfirmar }: {
     >
       <div className="dialogo-cuerpo">
         <p className="dialogo-estado">{estado}</p>
-        <h2 id="dialogo-titulo" className="dialogo-titulo">{cerrar ? "¿Cerrar conteo?" : "¿Reabrir conteo?"}</h2>
-        <p className="dialogo-zona">{z.nombre}</p>
+        <h2 id="dialogo-titulo" className="dialogo-titulo">{titulo}</h2>
+        {subtitulo && <p className="dialogo-zona">{subtitulo}</p>}
         <p className="dialogo-texto">{texto}</p>
         <div className="dialogo-botones">
           <button type="button" className="boton boton-chico dialogo-cancelar" onClick={onCancelar}>
             Cancelar
           </button>
           <button type="button" className="boton boton-chico dialogo-confirmar" onClick={onConfirmar}>
-            {cerrar ? "Cerrar conteo" : "Reabrir conteo"}
+            {accion}
           </button>
         </div>
       </div>
@@ -356,46 +357,140 @@ function ConfirmarZona({ z, accion, onCancelar, onConfirmar }: {
   );
 }
 
+type EstadoZona = { texto: "Cerrada" | "En curso" | "Sin empezar"; clase: string };
+
+function estadoDeZona(z: ZonaTablero): EstadoZona {
+  if (z.cerrada_en) return { texto: "Cerrada", clase: "chip-ok" };
+  if (z.conteos > 0) return { texto: "En curso", clase: "chip-curso" };
+  return { texto: "Sin empezar", clase: "chip-neutro" };
+}
+
+function textoCerrar(z: ZonaTablero): string {
+  return z.conteos > 0
+    ? `La zona se marcará como cerrada y ya no se podrán registrar conteos. Los ${z.conteos} conteos registrados se conservan.`
+    : "La zona se marcará como cerrada sin registrar conteos.";
+}
+
+type Pedido =
+  | { tipo: "zona"; z: ZonaTablero; accion: "cerrar" | "reabrir" }
+  | { tipo: "revision"; faltan: number };
+
 function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
   jornada: Jornada;
   verListado: (zonaId: number) => void;
 }) {
   const abierta = jornada.estado === "abierta";
+  const total = d.zonasJornada.length;
   const cerradas = d.zonasJornada.filter((z) => z.cerrada_en).length;
+  const sinEmpezar = d.zonasJornada.filter((z) => !z.cerrada_en && z.conteos === 0).length;
   const totalConteos = d.zonasJornada.reduce((s, z) => s + z.conteos, 0);
+  const porcentaje = total ? Math.round((cerradas / total) * 100) : 0;
   const fuera = d.zonas.filter((z) => !d.zonasJornada.some((zj) => zj.zona_id === z.id));
   const [zonaNueva, setZonaNueva] = useState("");
-  const [confirmar, setConfirmar] = useState<{ z: ZonaTablero; accion: "cerrar" | "reabrir" } | null>(null);
+  const [agregando, setAgregando] = useState(false);
+  const [detalle, setDetalle] = useState<number | null>(null); // zona abierta en detalle
+  const [pedido, setPedido] = useState<Pedido | null>(null);
 
   const zona = (z: ZonaTablero, accion: AccionZona, usuarioId?: number | null) =>
     hacer(() => accionZona(jornada.id, z.zona_id, accion, usuarioId));
 
+  const dialogo = pedido && (
+    pedido.tipo === "zona" ? (
+      <Confirmar
+        estado={pedido.accion === "cerrar" ? (pedido.z.conteos > 0 ? "Zona en curso" : "Zona sin empezar") : "Zona cerrada"}
+        titulo={pedido.accion === "cerrar" ? "¿Cerrar conteo?" : "¿Reabrir conteo?"}
+        subtitulo={pedido.z.nombre}
+        texto={
+          pedido.accion === "cerrar"
+            ? textoCerrar(pedido.z)
+            : "La zona volverá a estar disponible para contar. Los conteos registrados se conservan."
+        }
+        accion={pedido.accion === "cerrar" ? "Cerrar conteo" : "Reabrir conteo"}
+        tono={pedido.accion === "cerrar" ? "alerta" : "marca"}
+        onCancelar={() => setPedido(null)}
+        onConfirmar={() => {
+          setPedido(null);
+          void zona(pedido.z, pedido.accion);
+        }}
+      />
+    ) : (
+      <Confirmar
+        estado={pedido.faltan > 0 ? `${pedido.faltan} ${pedido.faltan === 1 ? "zona sin cerrar" : "zonas sin cerrar"}` : "Todas las zonas cerradas"}
+        titulo="¿Pasar a revisión?"
+        subtitulo={jornada.nombre}
+        texto={
+          (pedido.faltan > 0
+            ? "Las zonas que no se cerraron dejan de recibir conteos igual. "
+            : "") + "Desde ese momento no entran conteos nuevos; si falta algo, se puede volver a abrir la jornada."
+        }
+        accion="Pasar a revisión"
+        tono={pedido.faltan > 0 ? "alerta" : "marca"}
+        onCancelar={() => setPedido(null)}
+        onConfirmar={() => {
+          setPedido(null);
+          void hacer(() => cambiarEstadoJornada(jornada.id, "en_revision"));
+        }}
+      />
+    )
+  );
+
+  const enDetalle = detalle === null ? null : d.zonasJornada.find((z) => z.zona_id === detalle) ?? null;
+  if (enDetalle) {
+    return (
+      <>
+        {dialogo}
+        <DetalleZona
+          z={enDetalle}
+          d={d}
+          jornada={jornada}
+          ocupado={ocupado}
+          hacer={hacer}
+          onVolver={() => setDetalle(null)}
+          onAsignar={(u) => void zona(enDetalle, "asignar", u)}
+          onAccion={(accion) => setPedido({ tipo: "zona", z: enDetalle, accion })}
+          verListado={() => verListado(enDetalle.zona_id)}
+        />
+      </>
+    );
+  }
+
   return (
     <>
-      {confirmar && (
-        <ConfirmarZona
-          {...confirmar}
-          onCancelar={() => setConfirmar(null)}
-          onConfirmar={() => {
-            setConfirmar(null);
-            void zona(confirmar.z, confirmar.accion);
-          }}
-        />
-      )}
-      <div className="tarjeta">
+      {dialogo}
+      <section className="tarjeta tarjeta-progreso" aria-label="Progreso de la jornada">
         <div className="tarjeta-cabecera">
-          <span className="etiqueta">{abierta ? "Jornada abierta" : "Jornada en revisión"}</span>
+          <span className={`chip ${abierta ? "chip-ok" : "chip-alerta"}`}>{abierta ? "Jornada abierta" : "Jornada en revisión"}</span>
           <button type="button" className="enlace" onClick={() => void hacer(async () => {})} disabled={ocupado}>
             Actualizar
           </button>
         </div>
-        <p className="nombre">{jornada.nombre}</p>
-        <p className="detalle">
-          Zonas cerradas: <strong>{cerradas} de {d.zonasJornada.length}</strong> · {totalConteos} conteos ·{" "}
-          {d.noEncontrados} no encontrados
-          {jornada.cerrada_en && <> · Corte: {horaLocal(jornada.cerrada_en)}</>}
-        </p>
-      </div>
+        <h2 className="progreso-titulo">{jornada.nombre}</h2>
+        <div className="progreso-fila">
+          <span>{cerradas} de {total} zonas cerradas</span>
+          <span className="progreso-porcentaje">{porcentaje} %</span>
+        </div>
+        <div
+          className="barra-progreso"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={porcentaje}
+          aria-label="Zonas cerradas"
+        >
+          <span style={{ width: `${porcentaje}%` }} />
+        </div>
+        <div className="metricas">
+          <div className="metrica">
+            <strong>{totalConteos}</strong>
+            <span>Conteos</span>
+          </div>
+          <div className={`metrica${d.noEncontrados > 0 ? " metrica-alerta" : ""}`}>
+            <strong>{d.noEncontrados}</strong>
+            <span>Sin encontrar</span>
+          </div>
+        </div>
+        {jornada.cerrada_en && <p className="detalle">Corte: {horaLocal(jornada.cerrada_en)}</p>}
+      </section>
 
       {!abierta && (
         <p className="aviso aviso-pendiente">
@@ -404,120 +499,264 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
         </p>
       )}
 
-      <ul className="lista">
-        {d.zonasJornada.map((z) => {
-          const estadoZona = z.cerrada_en ? "Cerrada" : z.conteos > 0 ? "Contando" : "Sin empezar";
-          return (
-            <li key={z.zona_id} className="zona">
-              <div className="zona-cabecera">
-                <span className="item-nombre">{z.nombre}</span>
-                <span className={`chip chip-${estadoZona === "Cerrada" ? "ok" : estadoZona === "Contando" ? "pendiente" : "neutro"}`}>
-                  {estadoZona}
-                </span>
-              </div>
-              <p className="item-detalle">
-                {z.ronda > 1 && <>Reconteo {z.ronda - 1} · </>}
-                {z.conteos} conteos · {z.productos} productos
-                {z.personas.length > 0 && <> · {z.personas.join(", ")}</>}
-                {z.ultimo && <> · último {horaLocal(z.ultimo)}</>}
-              </p>
-              {z.personas.length > 1 && (
-                <p className="aviso aviso-pendiente">
-                  Contaron {z.personas.length} personas en esta zona: revisá en el Resumen que no hayan contado lo mismo
-                  dos veces.
-                </p>
-              )}
-              <div className="zona-acciones">
-                <ElegirResponsable
-                  usuarios={d.usuarios}
-                  valor={z.usuario_id}
-                  onCambiar={(u) => void zona(z, "asignar", u)}
-                  disabled={ocupado}
-                />
-                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} zonas={d.zonas} id={z.zona_id} nombre={z.nombre} />
-                {(z.conteos > 0 || z.cerrada_en) && (
-                  <button type="button" className="enlace" onClick={() => verListado(z.zona_id)}>
-                    Listado
-                  </button>
-                )}
-                {abierta && !z.cerrada_en && (
-                  <button type="button" className="enlace" disabled={ocupado} onClick={() => setConfirmar({ z, accion: "cerrar" })}>
-                    Cerrar conteo
-                  </button>
-                )}
-                {z.cerrada_en && (
-                  <button type="button" className="enlace" disabled={ocupado} onClick={() => setConfirmar({ z, accion: "reabrir" })}>
-                    Reabrir conteo
-                  </button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-
-      {abierta && (
-        <section className="seccion">
-          <h2 className="seccion-titulo">Agregar una zona a la jornada</h2>
-          {fuera.length > 0 && (
-            <div className="fila">
-              <select className="control" value={zonaNueva} onChange={(e) => setZonaNueva(e.target.value)}>
-                <option value="">Elegí una zona…</option>
-                {fuera.map((z) => (
-                  <option key={z.id} value={z.id}>{z.nombre}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="boton boton-chico"
-                disabled={!zonaNueva || ocupado}
-                onClick={() => void hacer(async () => {
-                  await agregarZonaAJornada(jornada.id, Number(zonaNueva), null);
-                  setZonaNueva("");
-                })}
-              >
-                Agregar
-              </button>
-            </div>
+      <section className="zonas" aria-labelledby="zonas-titulo">
+        <div className="zonas-cabecera">
+          <h2 id="zonas-titulo" className="zonas-titulo">Zonas ({total})</h2>
+          {abierta && (
+            <button
+              type="button"
+              className="boton boton-claro boton-compacto"
+              aria-expanded={agregando}
+              onClick={() => setAgregando((a) => !a)}
+            >
+              {agregando ? "Listo" : "+ Agregar zona"}
+            </button>
           )}
-          <AgregarZona
-            sucursal={sucursal}
-            zonas={d.zonas}
-            ocupado={ocupado}
-            hacer={hacer}
-            alCrear={(z) => agregarZonaAJornada(jornada.id, z.id, null)}
-          />
-        </section>
-      )}
+        </div>
 
-      {abierta ? (
-        <button
-          type="button"
-          className="boton"
-          disabled={ocupado}
-          onClick={() => {
-            const faltan = d.zonasJornada.length - cerradas;
-            if (
-              window.confirm(
-                `${faltan > 0 ? `Quedan ${faltan} zonas sin cerrar. ` : ""}¿Pasar la jornada a revisión? Desde ese momento no entran conteos nuevos.`,
-              )
-            ) {
-              void hacer(() => cambiarEstadoJornada(jornada.id, "en_revision"));
-            }
-          }}
-        >
-          Pasar a revisión
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="boton boton-claro"
-          disabled={ocupado}
-          onClick={() => void hacer(() => cambiarEstadoJornada(jornada.id, "abierta"))}
-        >
-          Volver a abrir la jornada
-        </button>
-      )}
+        {abierta && agregando && (
+          <div className="tarjeta alta-zona">
+            {fuera.length > 0 && (
+              <label className="campo">
+                <span className="etiqueta">Zona que ya existe en la sucursal</span>
+                <div className="fila">
+                  <select className="control" value={zonaNueva} onChange={(e) => setZonaNueva(e.target.value)}>
+                    <option value="">Elegí una zona…</option>
+                    {fuera.map((z) => (
+                      <option key={z.id} value={z.id}>{z.nombre}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="boton boton-chico"
+                    disabled={!zonaNueva || ocupado}
+                    onClick={() => void hacer(async () => {
+                      await agregarZonaAJornada(jornada.id, Number(zonaNueva), null);
+                      setZonaNueva("");
+                    })}
+                  >
+                    Agregar
+                  </button>
+                </div>
+              </label>
+            )}
+            <AgregarZona
+              sucursal={sucursal}
+              zonas={d.zonas}
+              ocupado={ocupado}
+              hacer={hacer}
+              alCrear={(z) => agregarZonaAJornada(jornada.id, z.id, null)}
+            />
+          </div>
+        )}
+
+        {total === 0 ? (
+          <p className="vacio">Esta jornada todavía no tiene zonas.</p>
+        ) : (
+          <ul className="lista lista-zonas">
+            {d.zonasJornada.map((z) => {
+              const estado = estadoDeZona(z);
+              const quien = z.personas.length > 0 ? z.personas.join(", ") : z.usuario;
+              return (
+                <li key={z.zona_id}>
+                  <button type="button" className="fila-zona" onClick={() => setDetalle(z.zona_id)}>
+                    <span className="fila-zona-texto">
+                      <span className="fila-zona-nombre">{z.nombre}</span>
+                      <span className="fila-zona-detalle">
+                        {quien && <>{quien} · </>}
+                        {z.conteos} conteos · {z.productos} productos
+                      </span>
+                      {z.ultimo && <span className="fila-zona-detalle">Último conteo: {horaLocal(z.ultimo)}</span>}
+                      {z.personas.length > 1 && (
+                        <span className="fila-zona-alerta">Contaron {z.personas.length} personas</span>
+                      )}
+                    </span>
+                    <span className={`chip ${estado.clase}`}>{estado.texto}</span>
+                    <span className="flecha" aria-hidden="true">›</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <div className="barra-accion">
+        {abierta ? (
+          <>
+            {sinEmpezar > 0 ? (
+              <p className="barra-accion-aviso">
+                {sinEmpezar === 1 ? "Queda 1 zona sin empezar" : `Quedan ${sinEmpezar} zonas sin empezar`}
+              </p>
+            ) : total - cerradas > 0 ? (
+              <p className="barra-accion-aviso">
+                {total - cerradas === 1 ? "Queda 1 zona sin cerrar" : `Quedan ${total - cerradas} zonas sin cerrar`}
+              </p>
+            ) : (
+              <p className="barra-accion-nota">Todas las zonas están cerradas</p>
+            )}
+            <button
+              type="button"
+              className="boton boton-accion"
+              disabled={ocupado}
+              onClick={() => setPedido({ tipo: "revision", faltan: total - cerradas })}
+            >
+              Pasar a revisión
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="barra-accion-nota">Si falta contar algo, volvé a abrirla.</p>
+            <button
+              type="button"
+              className="boton boton-claro boton-accion"
+              disabled={ocupado}
+              onClick={() => void hacer(() => cambiarEstadoJornada(jornada.id, "abierta"))}
+            >
+              Volver a abrir la jornada
+            </button>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+// Detalle de una zona (administración): nombre, responsable, actividad, listado y cierre.
+function DetalleZona({ z, d, jornada, ocupado, hacer, onVolver, onAsignar, onAccion, verListado }: {
+  z: ZonaTablero;
+  d: Datos;
+  jornada: Jornada;
+  ocupado: boolean;
+  hacer: Props["hacer"];
+  onVolver: () => void;
+  onAsignar: (usuarioId: number | null) => void;
+  onAccion: (accion: "cerrar" | "reabrir") => void;
+  verListado: () => void;
+}) {
+  const estado = estadoDeZona(z);
+  const abierta = jornada.estado === "abierta";
+  const responsable = d.usuarios.find((u) => u.id === z.usuario_id)?.nombre ?? z.usuario;
+
+  return (
+    <>
+      <button type="button" className="volver" onClick={onVolver}>
+        <span aria-hidden="true">‹</span> Volver a Jornada
+      </button>
+
+      <div className="zona-contexto">
+        <div className="zona-contexto-fila">
+          <span className="zona-jornada">{jornada.nombre}</span>
+          <span className={`chip ${estado.clase}`}>{estado.texto}</span>
+        </div>
+        <h2 className="zona-titulo">{z.nombre}</h2>
+      </div>
+
+      <section className="bloque" aria-labelledby="config-titulo">
+        <h3 id="config-titulo" className="bloque-titulo">Configuración</h3>
+        <div className="campos">
+          <button
+            type="button"
+            className="campo-fila"
+            disabled={ocupado}
+            onClick={() => cambiarNombre(hacer, d.zonas, z.zona_id, z.nombre)}
+          >
+            <span className="campo-fila-texto">
+              <span className="campo-fila-etiqueta">Nombre de la zona</span>
+              <span className="campo-fila-valor">{z.nombre}</span>
+            </span>
+            <span className="campo-fila-accion">Cambiar</span>
+            <span className="flecha flecha-marca" aria-hidden="true">›</span>
+          </button>
+          {/* El select cubre la fila: al tocarla se abre la lista de usuarios del celular. */}
+          <label className="campo-fila">
+            <span className="campo-fila-texto">
+              <span className="campo-fila-etiqueta">Usuario asignado</span>
+              <span className="campo-fila-valor">{responsable ?? "Sin asignar"}</span>
+            </span>
+            <span className="campo-fila-accion">Cambiar</span>
+            <span className="flecha flecha-marca" aria-hidden="true">›</span>
+            <select
+              className="campo-fila-select"
+              aria-label="Usuario asignado"
+              value={z.usuario_id ?? ""}
+              disabled={ocupado}
+              onChange={(e) => onAsignar(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">Sin asignar</option>
+              {d.usuarios.map((u) => (
+              <option key={u.id} value={u.id}>{u.nombre}</option>
+            ))}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section className="bloque" aria-labelledby="actividad-titulo">
+        <h3 id="actividad-titulo" className="bloque-titulo">Actividad del conteo</h3>
+        <div className="tarjeta actividad">
+          <div className="metricas">
+            <div className="metrica metrica-columna">
+              <strong>{z.conteos}</strong>
+              <span>Conteos</span>
+            </div>
+            <div className="metrica metrica-columna">
+              <strong>{z.productos}</strong>
+              <span>Productos</span>
+            </div>
+          </div>
+          <div className="actividad-notas">
+            <p className="detalle">
+              {z.ultimo ? `Último conteo: ${horaLocal(z.ultimo)}` : "Todavía no hay conteos registrados."}
+            </p>
+            {z.personas.length > 0 && <p className="detalle">Contaron: {z.personas.join(", ")}</p>}
+            {z.ronda > 1 && <p className="detalle">Reconteo {z.ronda - 1}</p>}
+          </div>
+          {z.personas.length > 1 && (
+            <p className="aviso aviso-pendiente">
+              Contaron {z.personas.length} personas en esta zona: revisá en el Resumen que no hayan contado lo mismo dos
+              veces.
+            </p>
+          )}
+          {(z.conteos > 0 || z.cerrada_en) && (
+            <button type="button" className="enlace enlace-fila" onClick={verListado}>
+              Ver listado para descargar o imprimir <span aria-hidden="true">›</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      <div className="barra-accion">
+        {z.cerrada_en ? (
+          <>
+            <p className="barra-accion-nota">La zona está cerrada para nuevos conteos.</p>
+            <button
+              type="button"
+              className="boton boton-marca boton-accion"
+              disabled={ocupado}
+              onClick={() => onAccion("reabrir")}
+            >
+              Reabrir conteo
+            </button>
+          </>
+        ) : abierta ? (
+          <>
+            <p className="barra-accion-nota">
+              {z.conteos > 0 ? `La zona tiene ${z.conteos} conteos.` : "La zona todavía no tiene conteos."}
+            </p>
+            <button
+              type="button"
+              className="boton boton-alerta boton-accion"
+              disabled={ocupado}
+              onClick={() => onAccion("cerrar")}
+            >
+              Cerrar conteo
+            </button>
+          </>
+        ) : (
+          <p className="barra-accion-nota">La jornada está en revisión: ya no entran conteos nuevos.</p>
+        )}
+      </div>
     </>
   );
 }
