@@ -149,6 +149,32 @@ export async function crearZona(request: Request, env: Env): Promise<Response> {
   return Response.json(zona, { status: 201 });
 }
 
+// PATCH /api/zonas/:id { nombre }: cambia el nombre de la zona. Como las jornadas guardan
+// el id de la zona, el nombre nuevo se ve también en las jornadas anteriores.
+export async function renombrarZona(id: number, request: Request, env: Env): Promise<Response> {
+  const b = await leerJson(request);
+  if (b instanceof Response) return b;
+  const nombre = typeof b.nombre === "string" ? b.nombre.trim().replace(/\s+/g, " ") : "";
+  if (!nombre || nombre.length > 60) return error("Poné un nombre de zona de hasta 60 letras, por ejemplo «Pasillo 3».", 400);
+  const zona = await env.DB.prepare("SELECT sucursal_id FROM zonas WHERE id = ? AND activa = 1")
+    .bind(id)
+    .first<{ sucursal_id: number }>();
+  if (!zona) return error("No existe esa zona.", 404);
+  const otra = await env.DB.prepare("SELECT id, activa FROM zonas WHERE sucursal_id = ? AND nombre = ? AND id <> ?")
+    .bind(zona.sucursal_id, nombre, id)
+    .first<{ id: number; activa: number }>();
+  if (otra) {
+    return error(
+      otra.activa
+        ? `Ya hay otra zona que se llama «${nombre}» en esta sucursal.`
+        : `Ya hubo una zona «${nombre}» que se dio de baja. Elegí otro nombre.`,
+      409,
+    );
+  }
+  const r = await env.DB.prepare("UPDATE zonas SET nombre = ? WHERE id = ? RETURNING id, nombre").bind(nombre, id).first();
+  return Response.json(r);
+}
+
 export async function bajaZona(id: number, env: Env): Promise<Response> {
   const r = await env.DB.prepare("UPDATE zonas SET activa = 0 WHERE id = ?").bind(id).run();
   if (!r.meta.changes) return error("No existe esa zona.", 404);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   accionZona, agregarZonaAJornada, cambiarEstadoJornada, crearJornada, crearZona, obtenerJornadaActiva,
-  obtenerTablero, obtenerUsuarios, obtenerZonas, type AccionZona, type Jornada, type Sucursal, type Zona,
+  obtenerTablero, obtenerUsuarios, obtenerZonas, renombrarZona, type AccionZona, type Jornada, type Sucursal, type Zona,
   type ZonaTablero,
 } from "./api";
 import { actualizarJornada } from "./jornada";
@@ -101,6 +101,21 @@ export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
   );
 }
 
+// Pide el nombre nuevo de una zona y lo guarda. Sin cambios o con «Cancelar» no hace nada.
+function cambiarNombre(hacer: Props["hacer"], id: number, actual: string) {
+  const nuevo = window.prompt("Nuevo nombre de la zona:", actual)?.trim().replace(/\s+/g, " ");
+  if (!nuevo || nuevo === actual) return;
+  void hacer(() => renombrarZona(id, nuevo));
+}
+
+function BotonCambiarNombre({ hacer, ocupado, id, nombre }: Pick<Props, "hacer" | "ocupado"> & { id: number; nombre: string }) {
+  return (
+    <button type="button" className="enlace" disabled={ocupado} onClick={() => cambiarNombre(hacer, id, nombre)}>
+      Cambiar nombre
+    </button>
+  );
+}
+
 type Props = {
   d: Datos;
   ocupado: boolean;
@@ -197,6 +212,7 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
                   />
                   <span className="item-nombre">{z.nombre}</span>
                 </label>
+                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} id={z.id} nombre={z.nombre} />
                 {seleccion.has(z.id) && (
                   <ElegirResponsable
                     usuarios={d.usuarios}
@@ -301,6 +317,7 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jo
                   onCambiar={(u) => void zona(z, "asignar", u)}
                   disabled={ocupado}
                 />
+                <BotonCambiarNombre hacer={hacer} ocupado={ocupado} id={z.zona_id} nombre={z.nombre} />
                 {abierta && !z.cerrada_en && (
                   <button type="button" className="enlace" disabled={ocupado} onClick={() => void zona(z, "cerrar")}>
                     Cerrar

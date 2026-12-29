@@ -5,7 +5,7 @@ import {
 } from "./comun";
 import {
   accionZona, agregarZona, bajaZona, buscarJornada, cambiarEstado, crearJornada, crearZona, jornadaActiva,
-  listarJornadas, listarZonas, tablero, ubicarRegistro,
+  listarJornadas, listarZonas, renombrarZona, tablero, ubicarRegistro,
 } from "./jornadas";
 import { crearUsuario, editarUsuario, listarUsuarios } from "./usuarios";
 import {
@@ -490,6 +490,7 @@ export default {
       if (pathname === "/api/zonas" && method === "POST") return crearZona(request, env);
       const matchBaja = pathname.match(/^\/api\/zonas\/(\d+)$/);
       if (matchBaja && method === "DELETE") return bajaZona(Number(matchBaja[1]), env);
+      if (matchBaja && method === "PATCH") return renombrarZona(Number(matchBaja[1]), request, env);
       if (pathname === "/api/jornadas" && method === "GET") return listarJornadas(url, env);
       if (pathname === "/api/jornadas" && method === "POST") return crearJornada(request, env, usuario);
       if (pathname === "/api/productos/importar" && method === "POST") return importarProductos(request, env);

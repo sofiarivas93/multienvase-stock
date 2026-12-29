@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:qa": "tsc -b && vite build --mode qa",
+    "deploy": "npm run build && wrangler deploy",
+    "deploy:qa": "npm run build:qa && wrangler deploy",
     "lint": "oxlint",
     "preview": "vite preview",
     "importar:productos": "node scripts/importar-productos.ts",

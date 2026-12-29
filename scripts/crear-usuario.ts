@@ -1,12 +1,13 @@
 // Crea o actualiza un usuario de la app (mientras no exista el panel de administración).
 //
 // Uso:
-//   npm run crear:usuario -- --usuario=maria --nombre="María López" --pin=1234 [--rol=admin] [--sucursal=1] [--remote]
-//   npm run crear:usuario -- --usuario=maria --desactivar [--remote]
+//   npm run crear:usuario -- --usuario=maria --nombre="María López" --pin=1234 [--rol=admin] [--sucursal=1] [--remote | --qa]
+//   npm run crear:usuario -- --usuario=maria --desactivar [--remote | --qa]
 //
 // Si el usuario ya existe, se actualizan nombre, PIN, rol y sucursal, y queda activo y
 // desbloqueado: sirve también para cambiar un PIN olvidado. Sin --remote trabaja sobre la
-// base local de desarrollo.
+// base local de desarrollo; --remote es la base de producción y --qa, la base de QA en
+// Cloudflare (multienvase-stock-db-qa).
 import { execSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,18 +60,22 @@ if ("desactivar" in opciones) {
     `DELETE FROM sesiones WHERE usuario_id IN (SELECT id FROM usuarios WHERE usuario = ${texto(usuario)});`;
 }
 
+if ("remote" in opciones && "qa" in opciones) salir("Usá --remote (producción) o --qa, no los dos.");
+
 const carpeta = mkdtempSync(join(tmpdir(), "crear-usuario-"));
 const archivo = join(carpeta, "usuario.sql");
 writeFileSync(archivo, sql, "utf-8");
 try {
-  const destino = "remote" in opciones ? "--remote" : "--local";
+  const qa = "qa" in opciones;
+  const base = qa ? "multienvase-stock-db-qa --env qa" : "multienvase-stock-db";
+  const destino = qa || "remote" in opciones ? "--remote" : "--local";
   // Para pruebas, --persist-to apunta a una base local en otra carpeta.
   const persistir = opciones["persist-to"] ? ` --persist-to "${opciones["persist-to"]}"` : "";
-  execSync(`npx wrangler d1 execute multienvase-stock-db ${destino} --file "${archivo}"${persistir}`, {
+  execSync(`npx wrangler d1 execute ${base} ${destino} --file "${archivo}"${persistir}`, {
     stdio: "inherit",
     env: { ...process.env, CI: "true" },
   });
-  console.log(`\nListo: usuario "${usuario}" ${"desactivar" in opciones ? "desactivado" : "guardado"} (${destino.slice(2)}).`);
+  console.log(`\nListo: usuario "${usuario}" ${"desactivar" in opciones ? "desactivado" : "guardado"} (${qa ? "QA" : destino === "--remote" ? "producción" : "local"}).`);
 } finally {
   rmSync(carpeta, { recursive: true, force: true });
 }

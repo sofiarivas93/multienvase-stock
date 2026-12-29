@@ -244,6 +244,10 @@ export function crearZona(sucursalId: number, nombre: string): Promise<Zona> {
   return pedir("/api/zonas", json({ sucursal_id: sucursalId, nombre }));
 }
 
+export function renombrarZona(id: number, nombre: string): Promise<Zona> {
+  return pedir(`/api/zonas/${id}`, { ...json({ nombre }), method: "PATCH" });
+}
+
 export function bajaZona(id: number): Promise<unknown> {
   return pedir(`/api/zonas/${id}`, { method: "DELETE" });
 }

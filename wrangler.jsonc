@@ -15,5 +15,16 @@
 			"database_name": "multienvase-stock-db",
 			"database_id": "d6e66d57-46de-4501-8ad6-1685a153961d"
 		}
-	]
+	],
+	"env": {
+		"qa": {
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "multienvase-stock-db-qa",
+					"database_id": "d938d36e-55b1-40b5-a4a1-e7a148cb76b5"
+				}
+			]
+		}
+	}
 }
