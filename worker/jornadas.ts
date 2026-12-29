@@ -407,3 +407,51 @@ export async function tablero(jornada: Jornada, env: Env): Promise<Response> {
     }),
   });
 }
+
+// GET /api/jornadas/:id/zonas/:zona/listado: lo que vale de una zona (ronda actual, sin
+// anulados), en el orden en que se contó, para descargarlo o imprimirlo. El empleado lo
+// puede pedir cuando la zona ya se cerró; administración, siempre.
+export async function listadoZona(jornada: Jornada, zonaId: number, env: Env, usuario: Usuario): Promise<Response> {
+  const zona = await env.DB.prepare(
+    `SELECT z.nombre, jz.cerrada_en, s.nombre AS sucursal
+       FROM jornada_zonas jz
+       JOIN zonas z ON z.id = jz.zona_id
+       JOIN sucursales s ON s.id = z.sucursal_id
+      WHERE jz.jornada_id = ? AND jz.zona_id = ?`
+  )
+    .bind(jornada.id, zonaId)
+    .first<{ nombre: string; cerrada_en: string | null; sucursal: string }>();
+  if (!zona) return error("Esa zona no es parte de la jornada.", 404);
+  if (usuario.rol !== "admin" && !zona.cerrada_en) {
+    return error("El listado se puede ver cuando la zona está cerrada.", 403);
+  }
+  const vigente = (t: string) =>
+    `JOIN jornada_zonas jz ON jz.jornada_id = ${t}.jornada_id AND jz.zona_id = ${t}.zona_id AND jz.ronda = ${t}.ronda
+     WHERE ${t}.jornada_id = ? AND ${t}.zona_id = ? AND ${t}.anulado_en IS NULL`;
+  const [conteos, noEncontrados] = await Promise.all([
+    env.DB.prepare(
+      `SELECT c.producto_codigo AS codigo, p.nombre, p.unidad, c.cantidad, c.comentario, c.creado_en,
+              COALESCE(u.nombre, c.usuario) AS usuario
+         FROM conteos c
+         JOIN productos p ON p.codigo = c.producto_codigo
+         LEFT JOIN usuarios u ON u.id = c.usuario_id
+         ${vigente("c")}
+        ORDER BY c.creado_en, c.id`
+    ).bind(jornada.id, zonaId).all(),
+    env.DB.prepare(
+      `SELECT n.codigo, n.descripcion, n.cantidad, n.creado_en, u.nombre AS usuario
+         FROM no_encontrados n
+         LEFT JOIN usuarios u ON u.id = n.usuario_id
+         ${vigente("n")}
+        ORDER BY n.creado_en, n.id`
+    ).bind(jornada.id, zonaId).all(),
+  ]);
+  return Response.json({
+    sucursal: zona.sucursal,
+    jornada: jornada.nombre,
+    zona: zona.nombre,
+    cerrada_en: zona.cerrada_en,
+    conteos: conteos.results,
+    no_encontrados: noEncontrados.results,
+  });
+}

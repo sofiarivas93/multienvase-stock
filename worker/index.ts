@@ -5,7 +5,7 @@ import {
 } from "./comun";
 import {
   accionZona, agregarZona, bajaZona, buscarJornada, cambiarEstado, crearJornada, crearZona, jornadaActiva,
-  listarJornadas, listarZonas, renombrarZona, tablero, ubicarRegistro,
+  listadoZona, listarJornadas, listarZonas, renombrarZona, tablero, ubicarRegistro,
 } from "./jornadas";
 import { crearUsuario, editarUsuario, listarUsuarios } from "./usuarios";
 import {
@@ -479,6 +479,8 @@ export default {
       if (matchZona && method === "POST") {
         return accionZona(jornada, Number(matchZona[1]), matchZona[2], request, env, usuario);
       }
+      const matchListado = resto.match(/^\/zonas\/(\d+)\/listado$/);
+      if (matchListado && method === "GET") return listadoZona(jornada, Number(matchListado[1]), env, usuario);
       if (usuario.rol !== "admin") return soloAdmin();
       if (resto === "/tablero" && method === "GET") return tablero(jornada, env);
       if (resto === "/sin-contar" && method === "GET") return sinContar(jornada.id, jornada.sucursal_id, env);

@@ -8,9 +8,10 @@ import { actualizarJornada, elegirZona, useJornada, useZonaElegida } from "./jor
 import { olvidarRecarga, verRecarga } from "./recarga";
 import { useUsuario } from "./sesion";
 import {
-  anularRegistro, registrarConteo, registrarNoEncontrado, useSincronizacion, type Lugar,
+  anularRegistro, esAnulacion, registrarConteo, registrarNoEncontrado, useSincronizacion, type Lugar,
 } from "./sincronizacion";
 import { formatoNumero, mensaje } from "./util";
+import { VistaListado } from "./VistaListado";
 
 // El botón de escanear con la cámara está oculto por ahora: se busca escribiendo el código
 // (también el de barras). Poner en true para mostrarlo.
@@ -74,6 +75,8 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
   const usuario = useUsuario();
   const [cerrando, setCerrando] = useState(false);
   const [errorZona, setErrorZona] = useState<string | null>(null);
+  const [listadoDe, setListadoDe] = useState<number | null>(null); // zona cuyo listado se está viendo
+  const { pendientes } = useSincronizacion();
 
   if (activa === null) {
     return (
@@ -156,11 +159,25 @@ export function PantallaConteo({ sucursalId }: { sucursalId: number }) {
         <main className="contenido">
           <p className="vacio">Elegí la zona (pasillo o estante) donde vas a contar.</p>
         </main>
+      ) : zona.cerrada_en && listadoDe === zona.zona_id ? (
+        <VistaListado
+          jornadaId={jornada.id}
+          zonaId={zona.zona_id}
+          sinEnviar={
+            pendientes.filter(
+              (p) => !p.error && !esAnulacion(p) && p.jornada_id === jornada.id && p.zona_id === zona.zona_id,
+            ).length
+          }
+          onVolver={() => setListadoDe(null)}
+        />
       ) : zona.cerrada_en ? (
         <main className="contenido">
           <p className="vacio">
             «{zona.nombre}» ya se cerró. Si falta contar algo, pedí a administración que la reabra, o elegí otra zona.
           </p>
+          <button type="button" className="boton boton-claro" onClick={() => setListadoDe(zona.zona_id)}>
+            Ver listado para descargar o imprimir
+          </button>
         </main>
       ) : (
         <Contador

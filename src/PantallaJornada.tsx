@@ -8,6 +8,7 @@ import { normalizar } from "./busqueda";
 import { actualizarJornada } from "./jornada";
 import type { Usuario } from "./sesion";
 import { limpiarNombre, mensaje } from "./util";
+import { VistaListado } from "./VistaListado";
 
 const formatoHora = new Intl.DateTimeFormat("es-PY", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -30,6 +31,7 @@ export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
   const [recarga, setRecarga] = useState(0);
   const [ocupado, setOcupado] = useState(false);
   const [errorAccion, setErrorAccion] = useState<string | null>(null);
+  const [listado, setListado] = useState<{ jornadaId: number; zonaId: number } | null>(null); // listado que se está viendo
 
   const clave = `${sucursal.id}|${recarga}`;
   useEffect(() => {
@@ -89,6 +91,9 @@ export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
     );
   }
   const d = datos.d;
+  if (listado && d.jornada?.id === listado.jornadaId) {
+    return <VistaListado jornadaId={listado.jornadaId} zonaId={listado.zonaId} onVolver={() => setListado(null)} />;
+  }
 
   return (
     <main className="contenido">
@@ -104,7 +109,14 @@ export function PantallaJornada({ sucursal }: { sucursal: Sucursal }) {
         </p>
       )}
       {d.jornada ? (
-        <Tablero d={d} jornada={d.jornada} ocupado={ocupado} hacer={hacer} sucursal={sucursal} />
+        <Tablero
+          d={d}
+          jornada={d.jornada}
+          ocupado={ocupado}
+          hacer={hacer}
+          sucursal={sucursal}
+          verListado={(zonaId) => d.jornada && setListado({ jornadaId: d.jornada.id, zonaId })}
+        />
       ) : (
         <NuevaJornada d={d} ocupado={ocupado} hacer={hacer} sucursal={sucursal} />
       )}
@@ -344,7 +356,10 @@ function ConfirmarZona({ z, accion, onCancelar, onConfirmar }: {
   );
 }
 
-function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jornada }) {
+function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
+  jornada: Jornada;
+  verListado: (zonaId: number) => void;
+}) {
   const abierta = jornada.estado === "abierta";
   const cerradas = d.zonasJornada.filter((z) => z.cerrada_en).length;
   const totalConteos = d.zonasJornada.reduce((s, z) => s + z.conteos, 0);
@@ -420,6 +435,11 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal }: Props & { jornada: Jo
                   disabled={ocupado}
                 />
                 <BotonCambiarNombre hacer={hacer} ocupado={ocupado} zonas={d.zonas} id={z.zona_id} nombre={z.nombre} />
+                {(z.conteos > 0 || z.cerrada_en) && (
+                  <button type="button" className="enlace" onClick={() => verListado(z.zona_id)}>
+                    Listado
+                  </button>
+                )}
                 {abierta && !z.cerrada_en && (
                   <button type="button" className="enlace" disabled={ocupado} onClick={() => setConfirmar({ z, accion: "cerrar" })}>
                     Cerrar conteo

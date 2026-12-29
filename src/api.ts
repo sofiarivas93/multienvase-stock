@@ -1,3 +1,4 @@
+import type { ListadoZona } from "./listadoZona";
 import { olvidarSesion, tokenSesion, type Usuario } from "./sesion";
 
 export type Sucursal = {
@@ -285,6 +286,11 @@ export type ZonaTablero = ZonaDeJornada & {
   personas: string[];
   ultimo: string | null;
 };
+
+// Listado de una zona para descargar o imprimir (el empleado, con la zona cerrada).
+export function obtenerListadoZona(jornadaId: number, zonaId: number): Promise<ListadoZona> {
+  return pedir(`/api/jornadas/${jornadaId}/zonas/${zonaId}/listado`);
+}
 
 export function obtenerTablero(jornadaId: number): Promise<{ jornada: Jornada; zonas: ZonaTablero[]; no_encontrados: number }> {
   return pedir(`/api/jornadas/${jornadaId}/tablero`);
