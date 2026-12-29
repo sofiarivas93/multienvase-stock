@@ -1241,12 +1241,6 @@ li + li > .item-boton {
   color: var(--texto-suave);
 }
 
-.metrica-columna {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-}
-
 .metrica-alerta {
   background: var(--pendiente-fondo);
 }

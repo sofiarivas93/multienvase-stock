@@ -665,7 +665,7 @@ function DetalleZona({ z, d, jornada, ocupado, hacer, onVolver, onAsignar, onAcc
               <span className="campo-fila-etiqueta">Nombre de la zona</span>
               <span className="campo-fila-valor">{z.nombre}</span>
             </span>
-            <span className="campo-fila-accion">Cambiar</span>
+            <span className="campo-fila-accion">Editar</span>
             <span className="flecha flecha-marca" aria-hidden="true">›</span>
           </button>
           {/* El select cubre la fila: al tocarla se abre la lista de usuarios del celular. */}
@@ -696,11 +696,11 @@ function DetalleZona({ z, d, jornada, ocupado, hacer, onVolver, onAsignar, onAcc
         <h3 id="actividad-titulo" className="bloque-titulo">Actividad del conteo</h3>
         <div className="tarjeta actividad">
           <div className="metricas">
-            <div className="metrica metrica-columna">
+            <div className="metrica">
               <strong>{z.conteos}</strong>
               <span>Conteos</span>
             </div>
-            <div className="metrica metrica-columna">
+            <div className="metrica">
               <strong>{z.productos}</strong>
               <span>Productos</span>
             </div>
