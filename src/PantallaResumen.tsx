@@ -3,6 +3,7 @@ import {
   cambiarEstadoJornada, obtenerJornadas, obtenerNoEncontrados, obtenerResumen, obtenerSinContar,
   obtenerRegistros, type FilaResumen, type Jornada, type NoEncontrado, type Registro, type Sucursal,
 } from "./api";
+import { Confirmar, TextoCerrarDefinitivamente } from "./Confirmar";
 import { crearXlsx, descargar } from "./excel";
 import { DetalleProducto } from "./DetalleProducto";
 import { anularRegistro, useSincronizacion } from "./sincronizacion";
@@ -40,7 +41,7 @@ function slug(texto: string): string {
 const ESTADOS: Record<Jornada["estado"], string> = {
   abierta: "abierta",
   en_revision: "en revisión",
-  exportada: "exportada",
+  exportada: "cerrada definitivamente", // el estado se llama «exportada» en la base
 };
 
 type Respuesta =
@@ -48,7 +49,7 @@ type Respuesta =
   | { clave: string; tipo: "listo"; filas: FilaResumen[]; noEncontrados: NoEncontrado[]; anulados: Registro[] };
 
 // Resumen y Excel de una jornada: suma lo que vale (ronda actual de cada zona, sin
-// anulados). Al exportar una jornada en revisión, queda marcada como exportada.
+// anulados). Descargar el Excel no cambia la jornada; cerrarla definitivamente es otro botón.
 export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const [jornadas, setJornadas] = useState<Jornada[] | null>(null);
   const [errorJornadas, setErrorJornadas] = useState<string | null>(null);
@@ -61,7 +62,8 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   const [errorAnular, setErrorAnular] = useState<string | null>(null);
 
   const sinEnviar = useSincronizacion().pendientes.filter((p) => p.sucursal_id === sucursal.id).length;
-  const [exportando, setExportando] = useState(false);
+  const [cerrando, setCerrando] = useState(false);
+  const [confirmarCierre, setConfirmarCierre] = useState(false);
   const [soloDiferencias, setSoloDiferencias] = useState(false);
   const [soloComentarios, setSoloComentarios] = useState(false);
   const [verAnulados, setVerAnulados] = useState(false);
@@ -138,7 +140,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
   }
 
   async function bajarExcel() {
-    if (!jornada || exportando) return;
+    if (!jornada) return;
     if (
       jornada.estado === "abierta" &&
       !window.confirm(
@@ -151,22 +153,20 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
       crearXlsx(HOJA_STARTSOFT, columnasStartsoft(sucursal), filas),
       `ajuste_stock_${slug(sucursal.nombre)}_${slug(jornada.nombre)}.xlsx`,
     );
-    if (
-      jornada.estado === "en_revision" &&
-      window.confirm(
-        "¿Marcar la jornada como exportada? Hacelo cuando el Excel esté listo para Startsoft: después ya no se puede cambiar ni abrir de nuevo.",
-      )
-    ) {
-      setExportando(true);
-      try {
-        await cambiarEstadoJornada(jornada.id, "exportada");
-        await actualizarJornada(sucursal.id);
-        setRecarga((k) => k + 1);
-      } catch (e) {
-        setErrorAnular(mensaje(e));
-      } finally {
-        setExportando(false);
-      }
+  }
+
+  // Cierre definitivo (estado «exportada»): ya no se puede reabrir ni modificar.
+  async function cerrarDefinitivamente() {
+    if (!jornada || cerrando) return;
+    setCerrando(true);
+    try {
+      await cambiarEstadoJornada(jornada.id, "exportada");
+      await actualizarJornada(sucursal.id);
+      setRecarga((k) => k + 1);
+    } catch (e) {
+      setErrorAnular(mensaje(e));
+    } finally {
+      setCerrando(false);
     }
   }
 
@@ -206,7 +206,7 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
           </p>
         )}
         {jornada.estado === "exportada" && jornada.exportada_en && (
-          <p className="aviso aviso-neutro">Exportada el {horaLocal(jornada.exportada_en)}.</p>
+          <p className="aviso aviso-neutro">Cerrada definitivamente el {horaLocal(jornada.exportada_en)}</p>
         )}
         {MOSTRAR_REPORTE_CONTROL && (
           <button
@@ -263,8 +263,8 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
                 {jornada.estado === "abierta"
                   ? "Tocá un producto para ver cada conteo y anular el que esté mal."
                   : jornada.estado === "en_revision"
-                    ? "Tocá un producto para ver cada conteo. La jornada está cerrada: para anular algo, volvé a abrirla en la pestaña Jornada."
-                    : "Tocá un producto para ver cada conteo. La jornada ya se exportó: no se puede modificar."}
+                    ? "Tocá un producto para ver cada conteo. La jornada está en revisión: para anular algo, volvé a abrirla en la pestaña Jornada."
+                    : "Tocá un producto para ver cada conteo. La jornada está cerrada definitivamente: no se puede modificar."}
               </p>
             )}
             {filas.length === 0 && <p className="vacio">No hay conteos de productos del catálogo en esta jornada.</p>}
@@ -473,10 +473,35 @@ export function PantallaResumen({ sucursal }: { sucursal: Sucursal }) {
         )}
       </main>
 
-      <footer className="barra-inferior">
-        <button type="button" className="boton" onClick={() => void bajarExcel()} disabled={filas.length === 0 || exportando}>
-          {exportando ? "Marcando como exportada…" : "Descargar Excel"}
+      {confirmarCierre && (
+        <Confirmar
+          estado="Jornada en revisión"
+          titulo="¿Cerrar la jornada definitivamente?"
+          subtitulo={jornada.nombre}
+          texto={<TextoCerrarDefinitivamente />}
+          accion="Cerrar definitivamente"
+          tono="alerta"
+          onCancelar={() => setConfirmarCierre(false)}
+          onConfirmar={() => {
+            setConfirmarCierre(false);
+            void cerrarDefinitivamente();
+          }}
+        />
+      )}
+      <footer className="barra-inferior barra-resumen">
+        <button type="button" className="boton" onClick={() => void bajarExcel()} disabled={filas.length === 0}>
+          Descargar Excel
         </button>
+        {jornada.estado === "en_revision" && (
+          <button
+            type="button"
+            className="boton boton-alerta boton-accion"
+            onClick={() => setConfirmarCierre(true)}
+            disabled={cerrando}
+          >
+            {cerrando ? "Cerrando…" : "Cerrar jornada definitivamente"}
+          </button>
+        )}
       </footer>
     </>
   );

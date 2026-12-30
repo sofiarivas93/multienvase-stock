@@ -8,6 +8,7 @@ import { normalizar } from "./busqueda";
 import { actualizarJornada } from "./jornada";
 import type { Usuario } from "./sesion";
 import { limpiarNombre, mensaje } from "./util";
+import { Confirmar, TextoCerrarDefinitivamente } from "./Confirmar";
 import { VistaListado } from "./VistaListado";
 
 const formatoHora = new Intl.DateTimeFormat("es-PY", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -370,50 +371,6 @@ function NuevaJornada({ d, ocupado, hacer, sucursal }: Props) {
   );
 }
 
-// Cuadro de confirmación (<dialog> modal): Esc, «Cancelar» o tocar fuera lo cierran.
-function Confirmar({ estado, titulo, subtitulo, texto, accion, tono, onCancelar, onConfirmar }: {
-  estado: string; // etiqueta chica de arriba, por ejemplo «Zona cerrada»
-  titulo: string;
-  subtitulo?: string;
-  texto: string;
-  accion: string; // texto del botón que confirma
-  tono: "alerta" | "marca";
-  onCancelar: () => void;
-  onConfirmar: () => void;
-}) {
-  return (
-    <dialog
-      ref={(el) => {
-        if (el && !el.open) el.showModal();
-      }}
-      className={`dialogo ${tono === "alerta" ? "dialogo-cerrar" : "dialogo-reabrir"}`}
-      aria-labelledby="dialogo-titulo"
-      onCancel={(e) => {
-        e.preventDefault();
-        onCancelar();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancelar(); // toque fuera del cuadro
-      }}
-    >
-      <div className="dialogo-cuerpo">
-        <p className="dialogo-estado">{estado}</p>
-        <h2 id="dialogo-titulo" className="dialogo-titulo">{titulo}</h2>
-        {subtitulo && <p className="dialogo-zona">{subtitulo}</p>}
-        <p className="dialogo-texto">{texto}</p>
-        <div className="dialogo-botones">
-          <button type="button" className="boton boton-chico dialogo-cancelar" onClick={onCancelar}>
-            Cancelar
-          </button>
-          <button type="button" className="boton boton-chico dialogo-confirmar" onClick={onConfirmar}>
-            {accion}
-          </button>
-        </div>
-      </div>
-    </dialog>
-  );
-}
-
 type EstadoZona = { texto: "Cerrada" | "En curso" | "Sin empezar"; clase: string };
 
 function estadoDeZona(z: ZonaTablero): EstadoZona {
@@ -436,7 +393,8 @@ function textoCerrar(z: ZonaTablero): string {
 
 type Pedido =
   | { tipo: "zona"; z: ZonaTablero; accion: "cerrar" | "reabrir" }
-  | { tipo: "revision"; faltan: number };
+  | { tipo: "revision"; faltan: number }
+  | { tipo: "cerrar_jornada" };
 
 function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
   jornada: Jornada;
@@ -458,7 +416,21 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
     hacer(() => accionZona(jornada.id, z.zona_id, accion, usuarioIds));
 
   const dialogo = pedido && (
-    pedido.tipo === "zona" ? (
+    pedido.tipo === "cerrar_jornada" ? (
+      <Confirmar
+        estado="Jornada en revisión"
+        titulo="¿Cerrar la jornada definitivamente?"
+        subtitulo={jornada.nombre}
+        texto={<TextoCerrarDefinitivamente />}
+        accion="Cerrar definitivamente"
+        tono="alerta"
+        onCancelar={() => setPedido(null)}
+        onConfirmar={() => {
+          setPedido(null);
+          void hacer(() => cambiarEstadoJornada(jornada.id, "exportada"));
+        }}
+      />
+    ) : pedido.tipo === "zona" ? (
       <Confirmar
         estado={pedido.accion === "cerrar" ? (pedido.z.conteos > 0 ? "Zona en curso" : "Zona sin empezar") : "Zona cerrada"}
         titulo={pedido.accion === "cerrar" ? "¿Cerrar conteo?" : "¿Reabrir conteo?"}
@@ -671,15 +643,28 @@ function Tablero({ d, jornada, ocupado, hacer, sucursal, verListado }: Props & {
           </>
         ) : (
           <>
-            <p className="barra-accion-nota">Si falta contar algo, volvé a abrirla.</p>
-            <button
-              type="button"
-              className="boton boton-claro boton-accion"
-              disabled={ocupado}
-              onClick={() => void hacer(() => cambiarEstadoJornada(jornada.id, "abierta"))}
-            >
-              Volver a abrir la jornada
-            </button>
+            <p className="barra-accion-nota">
+              Descargá el Excel en Resumen. Si falta contar algo, volvé a abrirla; cuando el ajuste esté en Startsoft,
+              cerrala definitivamente.
+            </p>
+            <div className="barra-dos">
+              <button
+                type="button"
+                className="boton boton-claro boton-accion"
+                disabled={ocupado}
+                onClick={() => void hacer(() => cambiarEstadoJornada(jornada.id, "abierta"))}
+              >
+                Volver a abrir
+              </button>
+              <button
+                type="button"
+                className="boton boton-alerta boton-accion"
+                disabled={ocupado}
+                onClick={() => setPedido({ tipo: "cerrar_jornada" })}
+              >
+                Cerrar definitivamente
+              </button>
+            </div>
           </>
         )}
       </div>

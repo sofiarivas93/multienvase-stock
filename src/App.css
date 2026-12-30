@@ -1606,3 +1606,25 @@ li + li > .item-boton {
   text-align: right;
   overflow-wrap: anywhere;
 }
+
+/* Resumen: Excel y cierre definitivo de la jornada */
+
+.barra-resumen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dialogo-texto p + .dialogo-lista,
+.dialogo-lista + p {
+  margin-top: 8px;
+}
+
+.dialogo-lista {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.dialogo-lista li + li {
+  margin-top: 4px;
+}

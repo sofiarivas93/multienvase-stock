@@ -23,8 +23,8 @@ export function motivoNoAnular(
   r: { estado_jornada: string | null; zona_cerrada_en: string | null },
   esAdmin: boolean,
 ): string | null {
-  if (r.estado_jornada === "exportada") return "Jornada exportada";
-  if (r.estado_jornada === "en_revision") return "Jornada cerrada";
+  if (r.estado_jornada === "exportada") return "Jornada cerrada";
+  if (r.estado_jornada === "en_revision") return "Jornada en revisión";
   if (r.zona_cerrada_en && !esAdmin) return "Zona cerrada";
   return null;
 }

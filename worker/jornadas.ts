@@ -125,7 +125,7 @@ export async function ubicarRegistro(
   // corte ya existe, es posterior (aunque sea del mismo segundo).
   const despuesDe = (corte: string) => creadoEn === null || momento > corte;
   if (jornada.estado === "exportada") {
-    return error(`La jornada «${jornada.nombre}» ya se exportó a Startsoft: no se le pueden agregar conteos.`, 409);
+    return error(`La jornada «${jornada.nombre}» ya se cerró definitivamente: no se le pueden agregar conteos.`, 409);
   }
   if (jornada.estado === "en_revision" && jornada.cerrada_en && despuesDe(jornada.cerrada_en)) {
     return error(
@@ -313,7 +313,7 @@ export async function crearJornada(request: Request, env: Env, usuario: Usuario)
     .bind(sucursalId)
     .first<{ nombre: string }>();
   if (activa) {
-    return error(`Ya hay una jornada sin exportar en esta sucursal («${activa.nombre}»). Exportala antes de abrir otra.`, 409);
+    return error(`Ya hay una jornada sin cerrar en esta sucursal («${activa.nombre}»). Cerrala definitivamente antes de abrir otra.`, 409);
   }
   const zonasValidas = await env.DB.prepare(
     `SELECT COUNT(*) AS n FROM zonas WHERE sucursal_id = ? AND activa = 1 AND id IN (${zonas.map(() => "?").join(",")})`
@@ -336,7 +336,7 @@ export async function crearJornada(request: Request, env: Env, usuario: Usuario)
       .first<Jornada>();
   } catch {
     // Otro administrador la abrió recién (índice de una jornada activa por sucursal).
-    return error("Ya hay una jornada sin exportar en esta sucursal.", 409);
+    return error("Ya hay una jornada sin cerrar en esta sucursal.", 409);
   }
   if (!jornada) return error("No se pudo crear la jornada.", 500);
   await env.DB.batch(
@@ -359,9 +359,9 @@ export async function cambiarEstado(jornada: Jornada, request: Request, env: Env
   if (!permitido) {
     return error(
       jornada.estado === "exportada"
-        ? "La jornada ya se exportó: no se puede cambiar."
+        ? "La jornada ya se cerró definitivamente: no se puede cambiar."
         : nuevo === "exportada"
-          ? "Antes de exportar, pasá la jornada a revisión (así no entran más conteos)."
+          ? "Antes de cerrarla definitivamente, pasá la jornada a revisión (así no entran más conteos)."
           : "Ese cambio de estado no se puede hacer.",
       409,
     );
@@ -381,7 +381,7 @@ export async function agregarZona(jornada: Jornada, request: Request, env: Env):
   const zonas = leerZonasPedidas([b]);
   if (typeof zonas === "string") return error(zonas, 400);
   const [z] = zonas;
-  if (jornada.estado === "exportada") return error("La jornada ya se exportó.", 409);
+  if (jornada.estado === "exportada") return error("La jornada ya se cerró definitivamente.", 409);
   const zona = await env.DB.prepare("SELECT id FROM zonas WHERE id = ? AND sucursal_id = ? AND activa = 1")
     .bind(z.zona_id, jornada.sucursal_id)
     .first();
@@ -404,7 +404,7 @@ export async function accionZona(
   usuario: Usuario,
 ): Promise<Response> {
   if (accion !== "cerrar" && usuario.rol !== "admin") return soloAdmin();
-  if (jornada.estado === "exportada") return error("La jornada ya se exportó: no se puede cambiar.", 409);
+  if (jornada.estado === "exportada") return error("La jornada ya se cerró definitivamente: no se puede cambiar.", 409);
   const jz = await env.DB.prepare("SELECT cerrada_en FROM jornada_zonas WHERE jornada_id = ? AND zona_id = ?")
     .bind(jornada.id, zonaId)
     .first<{ cerrada_en: string | null }>();

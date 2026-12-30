@@ -395,7 +395,7 @@ async function anular(tabla: "conteos" | "no_encontrados", clave: string, env: E
   }
   if (fila.anulado_en) return Response.json({ uuid, anulado: true });
   if (fila.estado_jornada === "exportada") {
-    return error("La jornada ya se exportó a Startsoft: no se puede anular.", 409);
+    return error("La jornada ya se cerró definitivamente: no se puede anular.", 409);
   }
   if (fila.estado_jornada === "en_revision") {
     return error(
